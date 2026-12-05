@@ -1,0 +1,102 @@
+name: Chrome 扩展异常反馈
+description: 扩展装不上、侧边栏报错、导出内容缺失或乱码、图片下载失败等问题
+title: "[扩展] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量把下面的信息填全，尤其是日志页里的报错原文，能省掉一轮来回确认。
+
+        提交前可以先看两眼：
+
+        - 版本是不是最新的（`chrome://extensions/` 卡片上会显示版本号）
+        - 「设置 → 日志」页里有没有红色或黄色的报错
+        - 如果导出文件夹列表不全，先点「设置」里的「测试接口」看接口通不通
+
+  - type: input
+    id: ext-version
+    attributes:
+      label: 扩展版本
+      description: 在 chrome://extensions/ 的扩展卡片上能看到，例如 1.13.0
+      placeholder: 1.13.0
+    validations:
+      required: true
+
+  - type: input
+    id: chrome-version
+    attributes:
+      label: Chrome 版本
+      description: 地址栏输入 chrome://version/，复制第一行的版本号
+      placeholder: 例如 142.0.7444.60
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统
+      placeholder: 例如 Windows 11 24H2 / macOS 15.2 / Ubuntu 24.04
+    validations:
+      required: true
+
+  - type: dropdown
+    id: pack-mode
+    attributes:
+      label: 导出粒度与打包方式
+      options:
+        - 按文件夹合并（默认）
+        - 每条便签独立文件
+        - 打包为 ZIP
+        - 逐个文件
+        - 不确定
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从打开侧边栏开始，一步步写清楚点过什么、选了哪些文件夹
+      placeholder: |
+        1. 打开 i.mi.com/note/h5
+        2. 点扩展图标打开侧边栏
+        3. 勾选「私密笔记」
+        4. 点「开始导出任务」
+        5. 到第 3 条笔记时侧边栏卡住不动
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+      placeholder: 例如：应该导出一个 私密笔记.zip，里面每条笔记一个 md
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      placeholder: 例如：下载列表里是「下载.zip」，打开后只有 1 条笔记
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 侧边栏日志或控制台报错
+      description: 侧边栏「日志」页的内容，或页面 F12 → Console 里的红色报错。有就贴，没有写「无」
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已经看过「设置 → 日志」，并把相关报错贴在上面
+        - label: 我已经确认扩展是最新版本（旧版本的问题可能已经修好）
+        - label: 我知道反馈里不要包含 cookie、账号密码等敏感信息
+          required: true

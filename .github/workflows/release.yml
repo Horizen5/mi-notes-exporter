@@ -1,0 +1,94 @@
+name: Release
+
+# 只监听版本标签，例如 v1.13.0
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: 校验版本并打包发布
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取代码（含标签信息）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 校验 manifest.json 版本号与标签一致
+        id: version
+        run: |
+          set -euo pipefail
+          MANIFEST_VERSION=$(python3 -c "import json;print(json.load(open('manifest.json'))['version'])")
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          echo "manifest.json 版本：$MANIFEST_VERSION"
+          echo "触发标签版本：$TAG_VERSION"
+          if [ "$MANIFEST_VERSION" != "$TAG_VERSION" ]; then
+            echo "::error::版本不一致。manifest.json 是 $MANIFEST_VERSION，标签是 $TAG_VERSION。请先把 manifest.json 的 version 改成 $TAG_VERSION 再重新打标签。"
+            exit 1
+          fi
+          echo "version=$MANIFEST_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: 构建 Chrome 扩展包（仅运行必需文件）
+        run: |
+          set -euo pipefail
+          STAGE="build/chrome"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/icons"
+
+          # 只放扩展真正需要的文件：manifest、脚本、页面、样式、图标
+          cp manifest.json "$STAGE"/
+          cp ./*.js "$STAGE"/
+          cp ./*.html "$STAGE"/
+          cp ./*.css "$STAGE"/
+          cp icons/*.png "$STAGE/icons"/
+
+          # 明确排除的东西（保险：万一上面通配符误带进来）
+          for EXCLUDE in root docs .git .github README.md CHANGELOG.md LICENSE node_modules; do
+            rm -rf "$STAGE/$EXCLUDE"
+          done
+
+          ZIP_NAME="mi-notes-exporter-chrome-${GITHUB_REF_NAME}.zip"
+          rm -f "$ZIP_NAME"
+          (cd "$STAGE" && zip -r -q "../$ZIP_NAME" .)
+          mv "build/$ZIP_NAME" "$ZIP_NAME"
+          echo "扩展包内容："
+          unzip -l "$ZIP_NAME"
+
+      - name: 构建 Root 脚本包（root/ 与 docs/）
+        run: |
+          set -euo pipefail
+          ZIP_NAME="mi-notes-exporter-root-${GITHUB_REF_NAME}.zip"
+          rm -f "$ZIP_NAME"
+          zip -r -q "$ZIP_NAME" root docs -x "*.pyc" "*__pycache__*" "*.DS_Store"
+          echo "Root 包内容："
+          unzip -l "$ZIP_NAME"
+
+      - name: 汇总产物信息
+        run: |
+          {
+            echo "## 发版产物"
+            echo ""
+            echo "- 版本：${{ steps.version.outputs.version }}"
+            echo "- 标签：${GITHUB_REF_NAME}"
+            echo ""
+            echo "| 文件 | 大小 |"
+            echo "|---|---|"
+            for f in mi-notes-exporter-*.zip; do
+              echo "| $f | $(du -h "$f" | cut -f1) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 创建 Release 并挂载附件
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            mi-notes-exporter-chrome-*.zip
+            mi-notes-exporter-root-*.zip

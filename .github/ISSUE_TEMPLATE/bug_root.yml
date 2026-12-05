@@ -1,0 +1,100 @@
+name: Root 脚本报错反馈
+description: root/ 下 pull.py、decrypt.py、export.py 或 main.py 执行失败、解不出私密笔记等问题
+title: "[Root] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。`root/` 这条路依赖 adb、设备 root 权限和 Python 环境，绝大多数失败都出在这三样上，麻烦先填清楚。
+
+        提交前可以先自查：
+
+        - `adb devices` 能看到设备，且状态是 `device` 而不是 `unauthorized`
+        - 设备上 `su -c id` 能返回 `uid=0`
+        - `python --version` 不低于 3.9，且 `pip install -r root/requirements.txt` 已经装过
+
+  - type: input
+    id: script-version
+    attributes:
+      label: 脚本版本
+      description: 仓库标签或提交号，例如 v1.13.0；也可以贴 `git log -1 --oneline` 的结果
+      placeholder: v1.13.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: step
+    attributes:
+      label: 出错的环节
+      options:
+        - pull（从手机拉取 note.db 与附件）
+        - decrypt（解密私密笔记）
+        - export（导出 HTML / Markdown / 图片）
+        - main.py --all（一键串联）
+        - 环境自检阶段就退出了
+        - 其他
+    validations:
+      required: true
+
+  - type: dropdown
+    id: root-manager
+    attributes:
+      label: 设备的 root 方案
+      options:
+        - Magisk
+        - KernelSU
+        - Apatch
+        - 其他 / 不确定
+        - 没有 root
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: 手机型号与系统版本
+      placeholder: 例如 小米 M2102K1C / Android 14 / HyperOS 1.0
+    validations:
+      required: true
+
+  - type: input
+    id: python
+    attributes:
+      label: Python 版本与操作系统
+      placeholder: 例如 Python 3.12.4 / Windows 11
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: 执行的完整命令
+      placeholder: python root/main.py --all --out D:\notes_export
+    validations:
+      required: true
+
+  - type: textarea
+    id: error
+    attributes:
+      label: 完整报错输出
+      description: 从报错第一行开始贴到最后一行，不要只截一行。含 Traceback 的请整段贴上
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充说明
+      description: 例如换了另一台手机是否正常、是否只在私密笔记上失败、adb 版本等
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已经贴了完整报错，而不是只看了一眼就关掉
+        - label: 我知道反馈里不要包含 note.db 原件、私密笔记正文或解密密钥
+          required: true
