@@ -258,6 +258,8 @@ function getConfig() {
     imageThrottleMs: Math.max(0, parseInt(document.getElementById('image-throttle').value) || 0),
     packMode: document.getElementById('pack-mode').value,
     titleStyle: document.getElementById('title-style').value,
+    fileGranularity: document.getElementById('file-granularity').value,
+    yamlFrontmatter: document.getElementById('yaml-frontmatter').checked,
     resume: document.getElementById('resume-export').checked,
     useCloudIndex: document.getElementById('cloud-index').checked,
     noteLoadDelay: 1500,
@@ -459,6 +461,8 @@ async function saveConfig() {
     imageThrottleMs: config.imageThrottleMs,
     packMode: config.packMode,
     titleStyle: config.titleStyle,
+    fileGranularity: config.fileGranularity,
+    yamlFrontmatter: config.yamlFrontmatter,
     resume: config.resume,
     useCloudIndex: config.useCloudIndex,
     // 配置结构版本：v2 起 zip 成为默认打包方式，见 loadSavedSettings 的一次性迁移
@@ -507,6 +511,8 @@ async function loadSavedSettings() {
           document.getElementById('pack-mode').value = s.packMode;
         }
         if (s.titleStyle) document.getElementById('title-style').value = s.titleStyle;
+        if (s.fileGranularity) document.getElementById('file-granularity').value = s.fileGranularity;
+        if (s.yamlFrontmatter !== undefined) document.getElementById('yaml-frontmatter').checked = !!s.yamlFrontmatter;
         if (s.resume !== undefined) document.getElementById('resume-export').checked = s.resume;
         if (s.useCloudIndex !== undefined) document.getElementById('cloud-index').checked = s.useCloudIndex;
         
@@ -532,6 +538,8 @@ function resetConfig() {
     imageThrottleMs: 120,
     packMode: 'zip',
     titleStyle: 'placeholder',
+    fileGranularity: 'merge',
+    yamlFrontmatter: false,
     resume: true,
     useCloudIndex: true
   };
@@ -553,6 +561,8 @@ function resetConfig() {
   document.getElementById('image-throttle').value = defaults.imageThrottleMs;
   document.getElementById('pack-mode').value = defaults.packMode;
   document.getElementById('title-style').value = defaults.titleStyle;
+  document.getElementById('file-granularity').value = defaults.fileGranularity;
+  document.getElementById('yaml-frontmatter').checked = defaults.yamlFrontmatter;
   document.getElementById('resume-export').checked = defaults.resume;
   document.getElementById('cloud-index').checked = defaults.useCloudIndex;
 

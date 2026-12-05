@@ -126,6 +126,19 @@
               <option value="none">不输出标题行</option>
             </select>
           </div>
+          <div class="sp-input-field">
+            <label>导出文件粒度</label>
+            <select id="file-granularity">
+              <option value="merge" selected>按文件夹合并（一个 md）</option>
+              <option value="per-note">每条便签独立文件（适合知识库）</option>
+            </select>
+          </div>
+          <div class="sp-config-group">
+            <label class="sp-switch">
+              <span>注入 YAML Frontmatter（title / folder / created / updated 等）</span>
+              <input type="checkbox" id="yaml-frontmatter">
+            </label>
+          </div>
           <div class="sp-config-group">
             <label class="sp-switch">
               <span>断点续传（跳过已导出的笔记）</span>

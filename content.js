@@ -150,6 +150,11 @@ const MiNotesExporter = {
     resume: true,
     // 打包方式：files = 逐个文件（可直接进 Obsidian），zip = 每个文件夹打成一个压缩包
     packMode: 'zip',
+    // 导出文件粒度：merge = 每个文件夹合并成一个 md（旧行为）
+    // per-note = 每条笔记单独一个 md，放在「文件夹名/」子目录下，命名对齐 root/export.py
+    fileGranularity: 'merge',
+    // 是否在每条笔记开头注入 YAML frontmatter（默认关闭）
+    yamlFrontmatter: false,
     // 标题样式：笔记本身没写标题时（列表里那行只是正文预览）怎么渲染标题行
     // placeholder = 浅灰「无标题」 / blank = 留空标题 / plain = 普通「无标题」 / none = 不输出
     titleStyle: 'placeholder',
@@ -164,6 +169,8 @@ const MiNotesExporter = {
   _cacheTimer: null,
   // 接口清单缓存（5 分钟内复用，避免重复翻页）
   cloudIndex: null,
+  // noteId → 云端元数据（createDate / modifyDate）的索引，清单刷新时置空
+  _cloudMetaById: null,
   // 上次各文件夹的导出时间，用于判断"云端有更新但被断点续传跳过"
   exportedFoldersMap: {},
   // 本次强制重新抓取的文件夹（检测到云端有更新时设置）
@@ -249,6 +256,7 @@ const MiNotesExporter = {
         const idx = await this.fetchCloudIndex();
         if (idx.ok) {
           this.cloudIndex = idx;
+          this._cloudMetaById = null;
           this.log(`接口正常：${idx.pages} 次翻页，${idx.folders.length} 个文件夹 / ${idx.notes.length} 条笔记`, 'success');
           idx.folders.forEach(f => this.log(`   · ${f.name}：${f.count} 条`, 'info'));
           sendResponse({ success: true, folders: idx.folders.length, notes: idx.notes.length, pages: idx.pages });
@@ -472,7 +480,11 @@ const MiNotesExporter = {
       return this.cloudIndex;
     }
     const res = await this.fetchCloudIndex();
-    if (res.ok) this.cloudIndex = res;
+    if (res.ok) {
+      this.cloudIndex = res;
+      // 清单换了，按 noteId 建的元数据索引也要跟着失效
+      this._cloudMetaById = null;
+    }
     return res;
   },
 
@@ -1183,7 +1195,8 @@ const MiNotesExporter = {
       const cached = this.getCachedNote(folderName, noteId);
       if (cached) {
         processedNotes.add(noteId);
-        notes.push(cached);
+        // 老缓存里没有 noteId / createdAt，这里补齐，独立文件命名和 frontmatter 才不会缺字段
+        notes.push({ ...cached, noteId: cached.noteId || noteId });
         processedInThisBatch.push(noteId);
         this.reusedNotes++;
         this.currentNoteIndex = notes.length;
@@ -1224,17 +1237,26 @@ const MiNotesExporter = {
         if (contentEl) {
           let images = [];
           let imageMap = {};
+          let audioMap = {};
           if (this.config.exportType === 'full' && this.config.downloadImages) {
             const result = await this.processImages(contentEl, title, folderName, time, noteId);
             images = result.images;
             imageMap = result.imageMap;
+            // 录音附件顺带抓一遍，抓到的才渲染成 <audio>
+            const audioResult = await this.processAudios(contentEl, folderName, time, noteId);
+            audioMap = audioResult.audioMap;
           }
 
-          const markdown = this.htmlToMarkdown(contentEl.innerHTML, imageMap);
+          const markdown = this.htmlToMarkdown(contentEl.innerHTML, imageMap, audioMap);
+          const cloudMeta = this.getCloudNoteMeta(noteId);
           const note = {
             folder: folderName,
+            noteId,
             title,
             time,
+            // created / updated 优先用云端清单的时间戳，取不到就退回列表里那行时间
+            createdAt: (cloudMeta && cloudMeta.createDate) || this.parseTimeTextToMs(time),
+            updatedAt: (cloudMeta && cloudMeta.modifyDate) || this.parseTimeTextToMs(time),
             text: contentEl.innerText,
             markdown,
             images,
@@ -1244,8 +1266,11 @@ const MiNotesExporter = {
           // 落一份缓存：下次跑的时候这条笔记整条跳过（正文用 markdown，不存纯文本，省空间）
           this.cacheNote(folderName, noteId, {
             folder: folderName,
+            noteId,
             title,
             time,
+            createdAt: note.createdAt,
+            updatedAt: note.updatedAt,
             markdown,
             images,
             imageCount: images.length
@@ -1569,7 +1594,8 @@ const MiNotesExporter = {
     // 6. 按正文顺序回填结果，保证 Markdown 里的图片顺序不乱
     for (const t of tasks) {
       const finalName = nameByUrl.get(t.url) || null;
-      const localPath = finalName ? `./${this.config.imageFolderName}/${finalName}` : t.url;
+      // 合并模式写 ./images/x.jpg；独立文件模式写 ../images/x.jpg（md 在 文件夹名/ 里多一层）
+      const localPath = finalName ? `${this.relativeAssetPrefix()}${finalName}` : t.url;
       images.push({
         index: t.index,
         originalSrc: t.url,
@@ -1581,6 +1607,108 @@ const MiNotesExporter = {
     }
 
     return { images, imageMap, blobs };
+  },
+
+  // 抓录音/音频附件，逻辑与图片一致：并发受节流、失败重试一次、绝不死等。
+  // 落地位置跟图片共用 images/ 目录（打包模式下一起进 zip，逐个文件模式下直接写盘）
+  async processAudios(contentEl, folderName, noteTime, noteId) {
+    const audioMap = {};
+    const blobs = [];
+    const items = [];
+
+    Array.from(contentEl.querySelectorAll('audio, video')).forEach((el, i) => {
+      let src = el.getAttribute('src') || el.currentSrc || '';
+      if (!src) {
+        const sourceEl = el.querySelector('source');
+        if (sourceEl) src = sourceEl.getAttribute('src') || '';
+      }
+      if (!src || src.startsWith('data:') || src.startsWith('blob:')) return;
+      let fullUrl;
+      try {
+        fullUrl = new URL(src, window.location.origin).href;
+      } catch (e) {
+        return;
+      }
+      items.push({ index: i, url: fullUrl });
+    });
+
+    if (items.length === 0) return { audioMap, blobs };
+
+    const folderPrefix = this.cleanFilename(this.sanitizeFilename(folderName));
+    const dateStr = this.extractDateFromTime(noteTime);
+    const noteIdSuffix = this.extractNoteIdSuffix(noteId);
+    const maxBytes = this.config.maxAudioSize || 30 * 1024 * 1024;
+
+    this.log(`发现 ${items.length} 段录音，开始抓取...`);
+
+    const fetched = await runWithConcurrency(items, 2, async (item) => {
+      if (this.isStopped) return null;
+      const base = `${folderPrefix}_${dateStr}_${noteIdSuffix}_audio${item.index + 1}`;
+      return this.fetchAudio(item.url, base, maxBytes);
+    });
+
+    const nameByUrl = new Map();
+    fetched.forEach((res, i) => {
+      if (res && res.blob) {
+        nameByUrl.set(items[i].url, res.filename);
+        blobs.push({ name: res.filename, blob: res.blob });
+      }
+    });
+
+    const prefix = this.relativeAssetPrefix();
+    items.forEach(item => {
+      const f = nameByUrl.get(item.url);
+      if (f) audioMap[item.url] = `${prefix}${f}`;
+    });
+
+    if (this.config.packMode === 'zip') {
+      if (!this.zipBuffer[folderName]) this.zipBuffer[folderName] = [];
+      this.zipBuffer[folderName].push(...blobs);
+      this.log(`已缓存 ${blobs.length} 段录音，文件夹处理完后统一打包`, 'info');
+    } else {
+      await runWithConcurrency(blobs, 2, async (b) => {
+        await this.saveBlob(b.blob, b.name);
+      });
+    }
+
+    return { audioMap, blobs };
+  },
+
+  async fetchAudio(url, baseName, maxBytes) {
+    const limit = maxBytes || (30 * 1024 * 1024);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (this.isStopped) return null;
+      try {
+        await this.waitImageSlot();
+        const response = await fetch(url, {
+          method: 'GET',
+          credentials: 'same-origin',
+          mode: 'cors'
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+        const blob = await response.blob();
+        if (blob.size > limit) {
+          this.log(
+            `⏭ 跳过超大录音: ${baseName}（${(blob.size / 1048576).toFixed(1)}MB > ${(limit / 1048576).toFixed(0)}MB）`,
+            'warning'
+          );
+          return null;
+        }
+
+        const filename = baseName + this.getAudioExtensionFromMime(blob.type);
+        return { blob, filename };
+      } catch (err) {
+        if (attempt === 0) {
+          await this.delay(400);
+          continue;
+        }
+        this.log(`✗ 录音抓取失败: ${baseName} - ${err.message}`, 'error');
+        return null;
+      }
+    }
+    return null;
   },
 
   async checkFileInHistory(filename) {
@@ -1794,8 +1922,169 @@ const MiNotesExporter = {
     return map[mimeType] || '.jpg'; // 默认使用 .jpg
   },
 
+  // 录音附件的后缀映射（小米录音多为 m4a / amr / webm）
+  getAudioExtensionFromMime(mimeType) {
+    const map = {
+      'audio/mp4': '.m4a',
+      'audio/x-m4a': '.m4a',
+      'audio/m4a': '.m4a',
+      'audio/aac': '.aac',
+      'audio/mpeg': '.mp3',
+      'audio/mp3': '.mp3',
+      'audio/webm': '.webm',
+      'audio/ogg': '.ogg',
+      'audio/wav': '.wav',
+      'audio/x-wav': '.wav',
+      'audio/amr': '.amr',
+      'audio/3gpp': '.3gp'
+    };
+    return map[mimeType] || '.m4a';
+  },
+
+  pad2(n) {
+    return String(n).padStart(2, '0');
+  },
+
+  // 毫秒时间戳 → "YYYY-MM-DD HH:mm"（本地时区）；无有效值时返回空串
+  formatStampFromMs(ms) {
+    const n = Number(ms);
+    if (!n || n <= 0) return '';
+    const d = new Date(n);
+    if (isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${this.pad2(d.getMonth() + 1)}-${this.pad2(d.getDate())} ` +
+      `${this.pad2(d.getHours())}:${this.pad2(d.getMinutes())}`;
+  },
+
+  // 列表里那行时间（"2026年11月1日 18:03" / "11月1日" / "2026-11-01"）→ 毫秒时间戳
+  // 解析不出来返回 0，调用方自己决定回退成 0000-00-00
+  parseTimeTextToMs(timeText) {
+    const s = String(timeText || '').trim();
+    if (!s) return 0;
+
+    let m = s.match(/(\d{4})\s*[年\-\/.](\d{1,2})\s*[月\-\/.](\d{1,2})(?:日)?(?:\s*(\d{1,2})[:：](\d{2}))?/);
+    if (m) {
+      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0));
+      return isNaN(d.getTime()) ? 0 : d.getTime();
+    }
+
+    // 只有月日的情况，补当前年份（与 formatTime 的补年逻辑保持一致）
+    m = s.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*日(?:\s*(\d{1,2})[:：](\d{2}))?/);
+    if (m) {
+      const d = new Date(new Date().getFullYear(), Number(m[1]) - 1, Number(m[2]), Number(m[3] || 0), Number(m[4] || 0));
+      return isNaN(d.getTime()) ? 0 : d.getTime();
+    }
+
+    return 0;
+  },
+
+  // 云端清单里这条笔记的 createDate / modifyDate（毫秒）。没开清单或查不到返回 null
+  getCloudNoteMeta(noteId) {
+    if (!noteId) return null;
+    if (!this._cloudMetaById) {
+      const map = new Map();
+      const list = (this.cloudIndex && this.cloudIndex.ok && this.cloudIndex.notes) || [];
+      list.forEach(n => {
+        if (n && n.id != null) map.set(String(n.id), n);
+      });
+      this._cloudMetaById = map;
+    }
+    return this._cloudMetaById.get(String(noteId)) || null;
+  },
+
+  // YAML 双引号标量：反斜杠与双引号转义、换行压成空格，
+  // 这样标题里出现冒号（"记录: 2026 计划"）也不会被当成新的键
+  yamlQuote(value) {
+    const s = String(value === undefined || value === null ? '' : value);
+    return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ').trim() + '"';
+  },
+
+  buildFrontmatter(note) {
+    if (!this.config.yamlFrontmatter) return '';
+    const createdMs = note.createdAt || this.parseTimeTextToMs(note.time);
+    const updatedMs = note.updatedAt || createdMs;
+    const title = this.hasRealTitle(note) ? String(note.title).trim() : '';
+    return [
+      '---',
+      `title: ${this.yamlQuote(title)}`,
+      `folder: ${this.yamlQuote(note.folder || '')}`,
+      `created: ${this.yamlQuote(this.formatStampFromMs(createdMs))}`,
+      `updated: ${this.yamlQuote(this.formatStampFromMs(updatedMs))}`,
+      `mi_note_id: ${this.yamlQuote(note.noteId || '')}`,
+      'source: mi-notes',
+      '---',
+      '',
+      ''
+    ].join('\n');
+  },
+
+  // 文件名里不能出现的字符：Windows 最严（\ / : * ? " < > |），macOS/Linux 一起覆盖
+  // 另外去掉控制字符、首尾空格和结尾的点（Windows 会拒绝以点结尾的文件名）
+  sanitizeFileTitle(name) {
+    return String(name || '')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .replace(/[\x00-\x1f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/[.\s]+$/g, '')
+      .substring(0, 40)
+      .trim();
+  },
+
+  // 每条笔记独立文件的名字：YYYY-MM-DD_安全标题_NoteID前6位
+  buildNoteFileName(note, usedNames) {
+    const createdMs = note.createdAt || this.parseTimeTextToMs(note.time);
+    const dateStr = createdMs ? this.formatStampFromMs(createdMs).slice(0, 10) : '0000-00-00';
+    const rawTitle = this.hasRealTitle(note) ? String(note.title) : '';
+    const title = this.sanitizeFileTitle(rawTitle) || '无标题';
+    const idText = String(note.noteId || '').replace(/[^A-Za-z0-9]/g, '');
+    const idPart = idText ? idText.slice(0, 6) : String(this.simpleHash(String(note.title || '') + dateStr));
+
+    let name = `${dateStr}_${title}_${idPart}`;
+    if (usedNames && usedNames.has(name)) {
+      let i = 2;
+      while (usedNames.has(`${name}_${i}`)) i++;
+      name = `${name}_${i}`;
+    }
+    if (usedNames) usedNames.add(name);
+    return name;
+  },
+
+  // 单条笔记的完整 Markdown（frontmatter + 标题行 + 时间 + 正文）
+  buildNoteMarkdown(note) {
+    let md = this.buildFrontmatter(note);
+    md += this.renderNoteHeading(note);
+    if (note.time) md += `> 创建时间: ${this.formatTime(note.time)}\n\n`;
+    md += `${note.markdown || note.text || ''}\n`;
+    return md;
+  },
+
+  // md 里引用资源目录的相对前缀：
+  // 合并模式 md 在输出根目录，写 ./images/；
+  // 独立文件模式 md 在「文件夹名/」子目录里，写 ../images/。
+  // 这两种布局在「逐个文件」和「打包 zip」下完全一致，所以用同一个前缀。
+  relativeAssetPrefix() {
+    const base = this.config.imageFolderName || 'images';
+    const isPerNote = (this.config.fileGranularity || 'merge') === 'per-note';
+    return isPerNote ? `../${base}/` : `./${base}/`;
+  },
+
+  buildPerNoteFiles(folderName, notes) {
+    const used = new Set();
+    return notes.map(note => ({
+      name: this.buildNoteFileName(note, used),
+      content: this.buildNoteMarkdown(note)
+    }));
+  },
+
+  // 把单条笔记写进「文件夹名/」子目录（逐个文件模式）
+  async savePerNoteMarkdown(folderName, fileName, content) {
+    const subDir = this.sanitizeFilename(folderName);
+    const blob = new Blob([content], { type: 'text/markdown' });
+    return this.saveFileBlob(blob, `${fileName}.md`, false, subDir);
+  },
+
   // HTML -> Markdown：并用 imageMap 把图片链接替换为本地 images 路径
-  htmlToMarkdown(html, imageMap) {
+  htmlToMarkdown(html, imageMap, audioMap = {}) {
     const temp = document.createElement('div');
     temp.innerHTML = html;
     
@@ -1804,6 +2093,50 @@ const MiNotesExporter = {
       el.remove();
     });
     
+    // ---------- 待办清单 ----------
+    // 小米网页版的勾选框有两种：<input type="checkbox"> 和带 aria/class 的 div。
+    // 统一换成 [x] / [ ] 文本标记，后面 li 规则会拼成标准的 - [x] 形式。
+    temp.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+      const mark = document.createElement('span');
+      mark.textContent = (cb.checked || cb.hasAttribute('checked')) ? '[x] ' : '[ ] ';
+      cb.parentNode.replaceChild(mark, cb);
+    });
+    temp.querySelectorAll('[role="checkbox"], [class*="checkbox"], [class*="check-box"]').forEach(el => {
+      if (el.tagName === 'INPUT') return;
+      // 元素里有文字说明它是容器而不是勾选框，别把整段内容清空
+      if ((el.textContent || '').trim().length > 0) return;
+      const cls = String(el.className || '');
+      const checked = el.getAttribute('aria-checked') === 'true'
+        || /(^|[\s_-])(checked|checked-on|done|completed|finish|finished)([\s_-]|$)/i.test(cls);
+      // 必须整块换成行内 span：如果只改 div 的文字，div 规则会插一个换行，
+      // 把后面的 li 规则打断（"." 不匹配换行），列表就退化成普通文本了
+      const markEl = document.createElement('span');
+      markEl.textContent = checked ? '[x] ' : '[ ] ';
+      el.parentNode.replaceChild(markEl, el);
+    });
+
+    // ---------- 录音附件 ----------
+    // 先换成占位符，等所有标签被剥离之后再渲染成 <audio controls>，
+    // 否则音频元素会跟其它标签一起被丢掉
+    const audioTokens = [];
+    temp.querySelectorAll('audio, video').forEach(el => {
+      let src = el.getAttribute('src') || el.currentSrc || '';
+      if (!src) {
+        const sourceEl = el.querySelector('source');
+        if (sourceEl) src = sourceEl.getAttribute('src') || '';
+      }
+      let fullUrl = '';
+      try {
+        fullUrl = src ? new URL(src, window.location.origin).href : '';
+      } catch (e) {
+        fullUrl = '';
+      }
+      audioTokens.push(fullUrl);
+      const holder = document.createElement('span');
+      holder.textContent = `@@AUDIO${audioTokens.length - 1}@@`;
+      el.parentNode.replaceChild(holder, el);
+    });
+
     temp.querySelectorAll('img').forEach(img => {
       const src = img.src || img.getAttribute('data-src') || '';
       if (imageMap[src]) {
@@ -1823,7 +2156,7 @@ const MiNotesExporter = {
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<p[^>]*>(.*?)<\/p>/gi, '$1\n\n')
       .replace(/<div[^>]*>(.*?)<\/div>/gi, '$1\n')
-      .replace(/<li[^>]*>(.*?)<\/li>/gi, '- $1\n')
+      .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '- $1\n')
       .replace(/<[^>]+>/g, '');
 
     const textarea = document.createElement('textarea');
@@ -1848,6 +2181,14 @@ const MiNotesExporter = {
     result = result.trim();
     
     // 移除多余的空行
+    // 占位符换成真正的 <audio controls>；没抓到本地文件就退回原始链接，不留空白
+    result = result.replace(/@@AUDIO(\d+)@@/g, (whole, idx) => {
+      const url = audioTokens[Number(idx)] || '';
+      const local = url ? (audioMap[url] || '') : '';
+      if (local) return `\n<audio controls src="${local}"></audio>\n`;
+      return url ? `\n[🎧 录音附件](${url})\n` : '';
+    });
+
     result = result.replace(/\n{3,}/g, '\n\n');
     
     return result;
@@ -1863,9 +2204,10 @@ const MiNotesExporter = {
       grouped[note.folder].push(note);
     });
 
-    for (const [folderName, notes] of Object.entries(grouped)) {
-      const folderMarkdown = this.generateFolderMarkdown(folderName, notes, isPartial);
+    // 导出粒度：merge = 整夹一个 md（旧行为）；per-note = 每条一个 md，放在 文件夹名/ 子目录
+    const perNote = (this.config.fileGranularity || 'merge') === 'per-note';
 
+    for (const [folderName, notes] of Object.entries(grouped)) {
       const folderExportData = {
         folder: folderName,
         total: notes.length,
@@ -1874,12 +2216,29 @@ const MiNotesExporter = {
         isPartial
       };
 
-      if (this.config.packMode === 'zip') {
-        // 打包模式：md + json + 全部图片合成一个 zip，全程只有一次下载动作
-        await this.downloadFolderZip(folderName, suffix, folderMarkdown, folderExportData);
+      if (perNote) {
+        const files = this.buildPerNoteFiles(folderName, notes);
+        if (this.config.packMode === 'zip') {
+          // 打包模式：文件夹名/每条.md + json + images 合成一个 zip
+          await this.downloadPerNoteZip(folderName, suffix, files, folderExportData);
+        } else {
+          // 逐个文件：写到 输出目录/文件夹名/xxx.md，图片仍在 输出目录/images/
+          for (const f of files) {
+            if (this.isStopped) break;
+            await this.savePerNoteMarkdown(folderName, f.name, f.content);
+          }
+          this.log(`✓ 已保存 ${files.length} 个独立笔记文件到 ${folderName}/`, 'success');
+          await this.downloadJSON(folderExportData, folderName, suffix);
+        }
       } else {
-        await this.downloadFolderMarkdown(folderMarkdown, folderName, suffix);
-        await this.downloadJSON(folderExportData, folderName, suffix);
+        const folderMarkdown = this.generateFolderMarkdown(folderName, notes, isPartial);
+        if (this.config.packMode === 'zip') {
+          // 打包模式：md + json + 全部图片合成一个 zip，全程只有一次下载动作
+          await this.downloadFolderZip(folderName, suffix, folderMarkdown, folderExportData);
+        } else {
+          await this.downloadFolderMarkdown(folderMarkdown, folderName, suffix);
+          await this.downloadJSON(folderExportData, folderName, suffix);
+        }
       }
 
       await this.markFolderExported(folderName, isPartial, notes.length);
@@ -1932,9 +2291,45 @@ const MiNotesExporter = {
     }
   },
 
-  // 保存任意 Blob 到输出目录。
+  // 独立文件模式的打包：zip 内是「文件夹名/每条.md」+ mi_note_文件夹名.json + images/
+  // md 在子目录里，图片在包根 images/，所以正文里的引用前缀是 ../images/（见 relativeAssetPrefix）
+  async downloadPerNoteZip(folderName, suffix, files, jsonData) {
+    const sanitized = this.sanitizeFilename(folderName);
+    const images = this.zipBuffer[folderName] || [];
+    const zipName = `${sanitized}${suffix}.zip`;
+    const startedAt = Date.now();
+
+    this.log(`正在打包 "${folderName}"：${files.length} 条笔记 / ${images.length} 个图片或录音...`, 'info');
+
+    const zip = createZipWriter();
+    for (const f of files) {
+      if (this.isStopped) break;
+      await zip.add(`${sanitized}/${f.name}.md`, new Blob([f.content], { type: 'text/markdown' }));
+    }
+    await zip.add(`mi_note_${sanitized}${suffix}.json`, new Blob([JSON.stringify(jsonData, null, 2)], { type: 'application/json' }));
+    for (const img of images) {
+      if (this.isStopped) break;
+      await zip.add(`${this.config.imageFolderName}/${img.name}`, img.blob);
+    }
+
+    const blob = zip.finish();
+    this.zipBuffer[folderName] = [];
+
+    const ok = await this.saveFileBlob(blob, zipName, true);
+    if (ok) {
+      this.log(
+        `✅ 已打包: ${zipName}（${(blob.size / 1048576).toFixed(1)}MB，${zip.count} 个文件，` +
+        `耗时 ${((Date.now() - startedAt) / 1000).toFixed(1)}s）`,
+        'success'
+      );
+    } else {
+      this.log(`✗ 打包失败: ${zipName}`, 'error');
+    }
+  },
+
+  // 保存任意 Blob 到输出目录。subDir 用于独立文件模式写进「文件夹名/」子目录。
   // base64 走消息通道有体积上限，超过 40MB 的包退回页面内 <a download>（会落到下载目录根，浏览器限制）
-  async saveFileBlob(blob, filename, allowFallback = false) {
+  async saveFileBlob(blob, filename, allowFallback = false, subDir = '') {
     const LIMIT = 40 * 1024 * 1024;
 
     if (allowFallback && blob.size > LIMIT) {
@@ -1961,7 +2356,7 @@ const MiNotesExporter = {
       chrome.runtime.sendMessage({
         action: 'downloadFile',
         url: base64data,
-        filename,
+        filename: subDir ? `${subDir}/${filename}` : filename,
         folder: this.config.outputDir || ''
       }, (res) => resolve(!!(res && res.success)));
     });
