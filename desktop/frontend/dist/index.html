@@ -1,0 +1,1327 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiNotes Offline · 离线笔记工作台</title>
+<link rel="icon" href="/appicon.png">
+<style>
+/* ---------- 设计令牌 ---------- */
+:root{
+  --bg:#f5f6f8; --panel:#ffffff; --panel-2:#fbfbfc; --ink:#15171c; --ink-2:#3d424b;
+  --mut:#757c87; --mut-2:#9aa1ab; --line:rgba(15,17,22,.08); --line-2:rgba(15,17,22,.14);
+  --accent:#ff6a1f; --accent-soft:rgba(255,106,31,.10); --accent-ink:#c2410c;
+  --ok:#12a150; --warn:#e08600; --bad:#dc2626;
+  --shadow:0 1px 2px rgba(16,20,28,.05),0 8px 24px -12px rgba(16,20,28,.18);
+  --shadow-lg:0 24px 64px -24px rgba(16,20,28,.34);
+  --r:10px; --ctl-h:36px;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI Variable Display","Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+}
+html[data-theme="dark"]{
+  --bg:#0b0d10; --panel:#13161b; --panel-2:#171b21; --ink:#e9ebef; --ink-2:#c7ccd4;
+  --mut:#9aa2ad; --mut-2:#767e89; --line:rgba(255,255,255,.08); --line-2:rgba(255,255,255,.14);
+  --accent:#ff7a35; --accent-soft:rgba(255,122,53,.13); --accent-ink:#ffb089;
+  --ok:#2ecc71; --warn:#f0a020; --bad:#f05252;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 30px -16px rgba(0,0,0,.8);
+  --shadow-lg:0 30px 90px -40px rgba(0,0,0,.9);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);
+  font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased;
+  overflow:hidden;
+}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:none;padding:0}
+::selection{background:var(--accent-soft);color:var(--ink)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:8px;border:3px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ---------- 顶栏 ---------- */
+.app{display:flex;flex-direction:column;height:100vh;min-height:0}
+.top{
+  height:56px;flex:0 0 56px;display:flex;align-items:center;gap:14px;
+  padding:0 16px;background:var(--panel);border-bottom:1px solid var(--line);
+  position:relative;z-index:20;
+}
+.brand{display:flex;align-items:center;gap:9px;font-weight:650;letter-spacing:-.01em;font-size:14.5px;min-width:0}
+.brand .logo{width:24px;height:24px;border-radius:7px;background:linear-gradient(145deg,#ff8a3d,#f25c05);
+  display:grid;place-items:center;box-shadow:0 2px 6px rgba(242,92,5,.28)}
+.brand .logo svg{width:14px;height:14px;color:#fff}
+.brand .ver{font-size:11px;font-weight:500;color:var(--mut);border:1px solid var(--line);
+  border-radius:6px;padding:1px 5px;margin-left:2px}
+.spacer{flex:1}
+.ctls{display:flex;align-items:center;gap:8px}
+
+/* 统一控件：36px 高、10px 圆角、1px 细边 */
+.ctl{
+  height:var(--ctl-h);display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  padding:0 12px;border-radius:var(--r);border:1px solid var(--line-2);background:var(--panel);
+  color:var(--ink-2);font-size:13px;font-weight:500;transition:background .15s,border-color .15s,color .15s,transform .06s;
+  white-space:nowrap;
+}
+.ctl:hover{background:var(--panel-2);border-color:var(--line-2);color:var(--ink)}
+.ctl:active{transform:translateY(.5px)}
+.ctl:disabled{opacity:.5;cursor:default}
+.ctl.icon{width:var(--ctl-h);padding:0}
+.ctl.primary{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.ctl.primary:hover{background:var(--ink-2);border-color:var(--ink-2);color:var(--panel)}
+.ctl.accent{background:var(--accent);border-color:var(--accent);color:#fff}
+.ctl.accent:hover{background:#f25c05;border-color:#f25c05;color:#fff}
+.ctl svg{width:16px;height:16px;flex:0 0 16px}
+.ctl .spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.ctl.sm{height:30px;padding:0 9px;font-size:12.5px;border-radius:8px}
+
+.account{
+  height:var(--ctl-h);display:flex;align-items:center;gap:8px;padding:0 10px 0 6px;
+  border-radius:999px;border:1px solid var(--line-2);background:var(--panel);
+  transition:background .15s;
+}
+.account:hover{background:var(--panel-2)}
+.account.online{border-color:rgba(18,161,80,.38);background:rgba(18,161,80,.06)}
+html[data-theme="dark"] .account.online{border-color:rgba(46,204,113,.42);background:rgba(46,204,113,.10)}
+.account.expired{border-color:rgba(249,115,22,.45);background:rgba(249,115,22,.08)}
+.account.expired .nm{color:#e08600}
+.account .av{width:24px;height:24px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);
+  display:grid;place-items:center;font-size:11px;font-weight:700;overflow:hidden}
+.account .av img{width:100%;height:100%;object-fit:cover}
+.account .nm{font-size:12.5px;color:var(--ink-2);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--mut-2);box-shadow:0 0 0 3px rgba(0,0,0,.03)}
+.dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(18,161,80,.14)}
+.dot.warn{background:#f97316;box-shadow:0 0 0 3px rgba(249,115,22,.16)}
+.dot.off{background:var(--mut-2)}
+
+/* ---------- 主体三栏 ---------- */
+.main{flex:1;display:flex;min-height:0;background:var(--bg)}
+.pane{min-height:0;display:flex;flex-direction:column}
+.pane.side{width:246px;flex:0 0 246px;background:var(--panel);border-right:1px solid var(--line)}
+.pane.list{width:366px;flex:0 0 366px;background:var(--panel);border-right:1px solid var(--line)}
+.pane.read{flex:1;min-width:0;background:var(--bg)}
+
+/* 左栏 */
+.sideHead{padding:14px 14px 8px;display:flex;align-items:center;justify-content:space-between}
+.sideHead .t{font-size:11.5px;font-weight:600;letter-spacing:.04em;color:var(--mut-2);text-transform:uppercase}
+.folders{flex:1;overflow:auto;padding:4px 8px 12px}
+.fitem{
+  width:100%;display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:8px;
+  color:var(--ink-2);font-size:13.5px;text-align:left;transition:background .13s,color .13s;
+}
+.fitem:hover{background:var(--panel-2);color:var(--ink)}
+.fitem.on{background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
+.fitem svg{width:16px;height:16px;flex:0 0 16px;opacity:.72}
+.fitem.on svg{opacity:1}
+.fitem .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fitem .n{font-size:11.5px;color:var(--mut-2);font-variant-numeric:tabular-nums}
+.fitem.on .n{color:var(--accent-ink);opacity:.75}
+.fsep{height:1px;background:var(--line);margin:8px 10px}
+.sideFoot{border-top:1px solid var(--line);padding:10px 14px 12px;color:var(--mut);font-size:11.5px;line-height:1.7}
+.sideFoot b{color:var(--ink-2);font-weight:600}
+.sideFoot .row{display:flex;justify-content:space-between;gap:8px}
+
+/* 中栏 */
+.listHead{padding:14px 14px 10px;border-bottom:1px solid var(--line);background:var(--panel)}
+.search{
+  height:var(--ctl-h);display:flex;align-items:center;gap:8px;padding:0 10px;
+  border:1px solid var(--line-2);border-radius:var(--r);background:var(--panel-2);
+}
+.search:focus-within{border-color:var(--accent);background:var(--panel);box-shadow:0 0 0 3px var(--accent-soft)}
+.search svg{width:16px;height:16px;color:var(--mut-2);flex:0 0 16px}
+.search input{flex:1;border:none;outline:none;background:none;font-size:13px;min-width:0}
+.search input::placeholder{color:var(--mut-2)}
+.search .kbd{font-size:10.5px;color:var(--mut-2);border:1px solid var(--line-2);border-radius:5px;padding:1px 5px}
+.listMeta{display:flex;align-items:center;justify-content:space-between;margin-top:10px;color:var(--mut);font-size:11.5px}
+.cards{flex:1;overflow:auto;padding:8px 10px 24px}
+.card{
+  width:100%;text-align:left;padding:11px 12px;border-radius:var(--r);border:1px solid transparent;
+  background:transparent;transition:background .13s,border-color .13s;margin-bottom:2px;
+}
+.card:hover{background:var(--panel-2)}
+.card.on{background:var(--panel);border-color:var(--line-2);box-shadow:var(--shadow)}
+.card .ttl{font-size:13.5px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:6px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .snip{font-size:12.5px;color:var(--mut);margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;
+  -webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.card .mt{display:flex;align-items:center;gap:8px;margin-top:7px;color:var(--mut-2);font-size:11px}
+.card .mt .tag{display:inline-flex;align-items:center;gap:3px}
+.card .mt svg{width:12px;height:12px}
+.badge{font-size:10.5px;font-weight:600;border-radius:5px;padding:0 5px;line-height:16px;
+  background:var(--accent-soft);color:var(--accent-ink)}
+.badge.lock{background:rgba(220,38,38,.10);color:var(--bad)}
+.empty{flex:1;display:grid;place-items:center;padding:30px;text-align:center;color:var(--mut)}
+.empty .box{max-width:280px}
+.empty h3{margin:0 0 6px;font-size:14px;color:var(--ink-2);font-weight:600}
+.empty p{margin:0;font-size:12.5px;line-height:1.7}
+.empty .art{width:56px;height:56px;margin:0 auto 14px;border-radius:16px;background:var(--panel);
+  border:1px solid var(--line-2);display:grid;place-items:center;color:var(--mut-2)}
+.empty .art svg{width:26px;height:26px}
+
+/* 右栏阅读器 */
+.readHead{
+  height:auto;flex:0 0 auto;padding:16px 26px 12px;border-bottom:1px solid var(--line);
+  background:rgba(255,255,255,.72);backdrop-filter:blur(12px);position:sticky;top:0;z-index:5;
+}
+html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
+.readTop{display:flex;align-items:flex-start;gap:12px}
+.readTop h1{flex:1;margin:0;font-size:19px;line-height:1.35;font-weight:650;letter-spacing:-.01em;word-break:break-word}
+.readTop .acts{display:flex;gap:6px;flex:0 0 auto}
+.readMeta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;color:var(--mut);font-size:11.5px}
+.readMeta .chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:6px;padding:1px 6px;background:var(--panel);white-space:nowrap}
+.readMeta .chip svg{width:12px;height:12px;flex:0 0 12px;opacity:.7}
+.readMeta .chip.priv{color:var(--bad);border-color:rgba(220,38,38,.24);background:rgba(220,38,38,.06)}
+.readBody{flex:1;overflow:auto;padding:22px 26px 90px}
+.doc{max-width:760px;margin:0 auto;font-size:15px;line-height:1.85;color:var(--ink-2);word-break:break-word}
+.doc p{margin:4px 0;white-space:pre-wrap}
+.doc p.gap{margin:0;height:.55em}
+.doc strong{color:var(--ink)}
+.doc hr{border:none;border-top:1px solid var(--line);margin:16px 0}
+.doc img.att{max-width:100%;height:auto;border-radius:10px;margin:10px 0;display:block;border:1px solid var(--line)}
+.doc .cb{font-size:16px;margin-right:5px;color:var(--mut)}
+.doc .cb.on{color:var(--ok)}
+.doc .miss,.doc .empty{color:var(--warn);font-size:13px}
+.doc blockquote{margin:10px 0;padding:8px 12px;border-left:2px solid var(--accent);background:var(--accent-soft);border-radius:0 8px 8px 0;color:var(--ink-2)}
+
+/* ---------- 弹窗 ---------- */
+.overlay{position:fixed;inset:0;background:rgba(12,14,18,.36);backdrop-filter:blur(3px);z-index:80;
+  display:grid;place-items:center;padding:24px;animation:fade .16s ease}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.sheet{
+  width:min(560px,100%);max-height:calc(100vh - 80px);display:flex;flex-direction:column;
+  background:var(--panel);border:1px solid var(--line-2);border-radius:16px;box-shadow:var(--shadow-lg);
+  animation:pop .18s cubic-bezier(.2,.8,.2,1);overflow:hidden;
+}
+.sheet.sm{width:min(420px,100%)}
+@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}
+.sheetHead{display:flex;align-items:center;gap:10px;padding:16px 18px 12px}
+.sheetHead h2{margin:0;font-size:15.5px;font-weight:650;letter-spacing:-.01em;flex:1}
+.sheetHead .x{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--mut)}
+.sheetHead .x:hover{background:var(--panel-2);color:var(--ink)}
+.sheetBody{padding:4px 18px 18px;overflow:auto}
+.sheetFoot{display:flex;align-items:center;gap:8px;padding:12px 18px;border-top:1px solid var(--line);background:var(--panel-2)}
+.sheetFoot .hint{flex:1;color:var(--mut);font-size:11.5px}
+
+.field{margin-bottom:14px}
+.field label{display:block;font-size:12px;color:var(--mut);margin-bottom:6px;font-weight:500}
+.input,.selbox{
+  height:var(--ctl-h);width:100%;display:flex;align-items:center;gap:8px;padding:0 10px;
+  border:1px solid var(--line-2);border-radius:var(--r);background:var(--panel);font-size:13px;
+}
+.input input,.input select,.selbox select{flex:1;border:none;outline:none;background:none;min-width:0}
+.input[readonly]{color:var(--mut)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.seg{display:inline-flex;padding:3px;gap:2px;background:var(--panel-2);border:1px solid var(--line);border-radius:10px}
+.seg button{height:28px;padding:0 12px;border-radius:7px;font-size:12.5px;color:var(--mut);font-weight:500}
+.seg button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+
+.radioCards{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.rc{border:1px solid var(--line-2);border-radius:10px;padding:10px;background:var(--panel);text-align:left;transition:border-color .13s,background .13s}
+.rc:hover{background:var(--panel-2)}
+.rc.on{border-color:var(--accent);background:var(--accent-soft)}
+.rc .rt{font-size:12.5px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:6px}
+.rc .rd{font-size:11px;color:var(--mut);margin-top:3px;line-height:1.5}
+.check{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-2);cursor:pointer}
+.check input{width:15px;height:15px;accent-color:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;max-height:132px;overflow:auto;padding:2px}
+.chipSel{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line-2);border-radius:999px;
+  padding:4px 9px;font-size:12px;color:var(--ink-2);background:var(--panel)}
+.chipSel.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
+.chipSel input{display:none}
+
+/* 登录弹窗 */
+.qrWrap{display:grid;place-items:center;padding:6px 0 10px}
+.qrBox{width:228px;height:228px;border-radius:14px;border:1px solid var(--line-2);background:#fff;
+  display:grid;place-items:center;padding:10px;position:relative;overflow:hidden}
+.qrBox img{width:100%;height:100%;object-fit:contain;display:block}
+.qrBox .ph{color:#9aa1ab;font-size:12px;text-align:center;line-height:1.7;padding:0 16px}
+.qrBox.busy::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.6) 45%,transparent 70%);
+  animation:sh 1.1s linear infinite}
+@keyframes sh{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.loginMsg{min-height:22px;font-size:12px;color:var(--mut);text-align:center;margin-top:2px;visibility:visible}
+.loginMsg.ok{color:var(--ok)}
+.loginMsg.err{color:var(--bad)}
+.loginMsg.busy{color:var(--accent-ink)}
+.webHint{font-size:12.5px;color:var(--mut);line-height:1.8;background:var(--panel-2);border:1px solid var(--line);
+  border-radius:10px;padding:12px 14px}
+.webHint b{color:var(--ink-2)}
+.tabs{display:flex;gap:2px;padding:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;margin:0 0 14px}
+.tabs button{flex:1;height:30px;border-radius:7px;font-size:12.5px;color:var(--mut);font-weight:500}
+.tabs button.on{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+
+/* 进度 */
+.prog{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin:10px 0 6px}
+.prog i{display:block;height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .25s ease}
+.progText{font-size:11.5px;color:var(--mut);display:flex;justify-content:space-between;gap:8px}
+.result{border:1px solid var(--line);background:var(--panel-2);border-radius:10px;padding:10px 12px;font-size:12.5px;color:var(--ink-2);margin-top:10px}
+.result b{color:var(--ink)}
+
+/* Toast */
+.toasts{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:120;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+.toast{
+  pointer-events:auto;display:flex;align-items:center;gap:10px;min-height:40px;padding:8px 12px 8px 14px;
+  background:var(--panel);border:1px solid var(--line-2);border-radius:12px;box-shadow:var(--shadow-lg);
+  font-size:12.5px;color:var(--ink-2);animation:drop .2s cubic-bezier(.2,.8,.2,1);max-width:min(620px,90vw);
+}
+@keyframes drop{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}
+.toast .bar{width:3px;height:22px;border-radius:2px;background:var(--mut-2)}
+.toast.warn .bar{background:#f59e0b}
+.toast.err .bar{background:var(--bad)}
+.toast.ok .bar{background:var(--ok)}
+.toast .tx{flex:1;line-height:1.5}
+.toast .act{color:var(--accent-ink);font-weight:600;font-size:12.5px;padding:2px 6px;border-radius:6px}
+.toast .act:hover{background:var(--accent-soft)}
+
+/* 骨架 */
+.skel{background:linear-gradient(90deg,var(--line) 25%,var(--panel-2) 37%,var(--line) 63%);
+  background-size:400% 100%;animation:sk 1.2s ease infinite;border-radius:6px}
+@keyframes sk{0%{background-position:100% 0}100%{background-position:0 0}}
+
+@media (max-width:1180px){
+  .pane.side{width:210px;flex-basis:210px}
+  .pane.list{width:326px;flex-basis:326px}
+}
+@media (max-width:980px){
+  .pane.side{display:none}
+  .brand .ver{display:none}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <span class="logo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 12h7M9 16h5"/>
+        </svg>
+      </span>
+      <span>MiNotes Offline</span>
+      <span class="ver">v0.1.0</span>
+    </div>
+    <div class="spacer"></div>
+    <div class="ctls">
+      <button class="ctl" id="btnSync" title="增量同步云端笔记">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.7L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.7L20 16"/><path d="M20 20v-4h-4"/></svg>
+        <span>同步</span>
+      </button>
+      <button class="ctl" id="btnExport" title="导出为 Markdown / ZIP">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M8 10l4 4 4-4"/><path d="M5 19h14"/></svg>
+        <span>导出</span>
+      </button>
+      <button class="ctl icon" id="btnTheme" title="切换浅色 / 深色">
+        <svg id="icMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+      </button>
+      <button class="ctl icon" id="btnSettings" title="设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+      <button class="account" id="btnAccount" title="账号与登录状态">
+        <span class="av" id="avatar">M</span>
+        <span class="nm" id="accName">未登录</span>
+        <span class="dot off" id="accDot"></span>
+      </button>
+    </div>
+  </header>
+
+  <main class="main">
+    <aside class="pane side">
+      <div class="sideHead"><span class="t">文件夹</span>
+        <button class="ctl sm" id="btnImport" title="导入本地 note.db / ADB">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M8 11l4 4 4-4"/><path d="M5 20h14"/></svg><span>导入</span>
+        </button>
+      </div>
+      <div class="folders" id="folders"></div>
+      <div class="sideFoot" id="sideFoot">
+        <div class="row"><span>本地笔记</span><b id="statNotes">—</b></div>
+        <div class="row"><span>图片缓存</span><b id="statImages">—</b></div>
+        <div class="row"><span>上次同步</span><b id="statSync">—</b></div>
+      </div>
+    </aside>
+
+    <section class="pane list">
+      <div class="listHead">
+        <div class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+          <input id="q" placeholder="搜索标题与正文…" autocomplete="off">
+          <span class="kbd">Ctrl K</span>
+        </div>
+        <div class="listMeta"><span id="listCount">—</span><span id="listHint">本地优先，断网可读</span></div>
+      </div>
+      <div class="cards" id="cards"></div>
+    </section>
+
+    <section class="pane read">
+      <div class="readHead" id="readHead" hidden>
+        <div class="readTop">
+          <h1 id="readTitle">—</h1>
+          <div class="acts">
+            <button class="ctl sm" id="btnCopy">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5H6a1 1 0 0 0-1 1v9"/></svg>
+              <span>复制 Markdown</span>
+            </button>
+          </div>
+        </div>
+        <div class="readMeta" id="readMeta"></div>
+      </div>
+      <div class="readBody" id="readBody">
+        <div class="empty" id="readEmpty">
+          <div class="box">
+            <div class="art">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 12h7M9 16h5"/></svg>
+            </div>
+            <h3>选一条笔记开始阅读</h3>
+            <p>正文与图片都在本机，滚动不卡、断网也能看。想批量搬走就点右上角「导出」。</p>
+          </div>
+        </div>
+        <article class="doc" id="doc" hidden></article>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 登录 -->
+<div class="overlay" id="mdLogin" hidden>
+  <div class="sheet sm">
+    <div class="sheetHead">
+      <h2>登录小米账号</h2>
+      <button class="x" data-close="mdLogin"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="sheetBody">
+      <div class="tabs" id="loginTabs">
+        <button data-tab="qr" class="on">扫码登录（推荐）</button>
+        <button data-tab="web">网页登录（遇验证码 / 风控时）</button>
+      </div>
+      <div id="paneQR">
+        <div class="qrWrap"><div class="qrBox busy" id="qrBox"><div class="ph">正在生成二维码…</div></div></div>
+        <div class="loginMsg" id="loginMsg">用手机小米商城 / 小米账号扫码</div>
+        <div style="display:flex;gap:8px;justify-content:center;margin-top:6px">
+          <button class="ctl sm" id="btnQRRefresh">刷新二维码</button>
+          <button class="ctl sm" id="btnSwitchWeb">打开官方网页登录</button>
+        </div>
+      </div>
+      <div id="paneWeb" hidden>
+        <div class="webHint">
+          会弹出一个独立的 WebView2 登录窗口加载 <b>i.mi.com</b>。在那里完成账号密码、短信或滑块验证，
+          本工具会自动读取登录 Cookie 并关闭窗口，无需手工复制。
+        </div>
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button class="ctl accent" id="btnWebOpen">打开官方网页登录</button>
+          <button class="ctl" id="btnWebStop">关闭登录窗口</button>
+        </div>
+        <div class="loginMsg" id="webMsg"></div>
+      </div>
+    </div>
+    <div class="sheetFoot">
+      <span class="hint" id="loginHint">凭据以 AES-256-GCM 加密存在本机</span>
+      <button class="ctl" data-close="mdLogin">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 导出 -->
+<div class="overlay" id="mdExport" hidden>
+  <div class="sheet">
+    <div class="sheetHead">
+      <h2>批量导出</h2>
+      <button class="x" data-close="mdExport"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="sheetBody">
+      <div class="field">
+        <label>输出目录</label>
+        <div style="display:flex;gap:8px">
+          <div class="input" readonly style="flex:1"><input id="expDir" readonly placeholder="尚未选择"></div>
+          <button class="ctl" id="btnPickDir">选择目录</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>输出模式</label>
+        <div class="radioCards" id="expModes">
+          <button class="rc on" data-mode="merge"><div class="rt">按文件夹合并</div><div class="rd">每个文件夹一个 .md，配 images/</div></button>
+          <button class="rc" data-mode="single"><div class="rt">逐条 Markdown</div><div class="rd">每条笔记一个文件，便于双链</div></button>
+          <button class="rc" data-mode="zip"><div class="rt">标准 ZIP</div><div class="rd">Go 直接写盘，不会被浏览器改名</div></button>
+        </div>
+      </div>
+      <div class="field">
+        <label>导出范围 <span style="color:var(--mut-2)">（默认当前文件夹）</span></label>
+        <div class="chips" id="expFolders"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>标题样式</label>
+          <div class="input"><select id="expTitle">
+            <option value="placeholder">浅灰「无标题」占位</option>
+            <option value="blank">空标题</option>
+            <option value="plain">普通「无标题」</option>
+            <option value="none">不输出标题行</option>
+          </select></div>
+        </div>
+        <div class="field"><label>图片目录名</label>
+          <div class="input"><input id="expImgFolder" value="images"></div>
+        </div>
+      </div>
+      <div style="display:flex;gap:18px;flex-wrap:wrap">
+        <label class="check"><input type="checkbox" id="expImages" checked>复制图片</label>
+        <label class="check"><input type="checkbox" id="expFront">写入 YAML frontmatter</label>
+      </div>
+      <div class="prog" id="expProgWrap" hidden><i id="expProg"></i></div>
+      <div class="progText" id="expProgText" hidden><span id="expPhase">准备中</span><span id="expPct"></span></div>
+      <div class="result" id="expResult" hidden></div>
+    </div>
+    <div class="sheetFoot">
+      <span class="hint">Markdown 与图片一起复制到 Obsidian 库即可</span>
+      <button class="ctl" data-close="mdExport">取消</button>
+      <button class="ctl primary" id="btnDoExport">开始导出</button>
+    </div>
+  </div>
+</div>
+
+<!-- 设置 -->
+<div class="overlay" id="mdSettings" hidden>
+  <div class="sheet">
+    <div class="sheetHead">
+      <h2>设置</h2>
+      <button class="x" data-close="mdSettings"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="sheetBody">
+      <div class="field"><label>主题</label>
+        <div class="seg" id="setTheme"><button data-theme="light" class="on">浅色</button><button data-theme="dark">深色</button></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>图片并发（1–8）</label><div class="input"><input id="setConcurrency" type="number" min="1" max="8" value="4"></div></div>
+        <div class="field"><label>请求间隔（毫秒）</label><div class="input"><input id="setThrottle" type="number" min="0" max="5000" value="120"></div></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>图片目录名</label><div class="input"><input id="setImgFolder" value="images"></div></div>
+        <div class="field"><label>标题样式</label><div class="input"><select id="setTitle">
+          <option value="placeholder">浅灰占位</option><option value="blank">空标题</option>
+          <option value="plain">普通无标题</option><option value="none">不输出</option>
+        </select></div></div>
+      </div>
+      <div class="field"><label>数据目录</label>
+        <div class="input" readonly style="font-size:12px"><input id="setDataDir" readonly></div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button class="ctl sm" id="btnOpenData">打开目录</button>
+          <button class="ctl sm" id="btnMigrate">迁移目录</button>
+          <button class="ctl sm" id="btnReloadData">重载本地库</button>
+        </div>
+      </div>
+      <div class="field"><label>账号</label>
+        <div style="display:flex;gap:8px">
+          <button class="ctl sm" id="btnRelogin">重新登录</button>
+          <button class="ctl sm" id="btnLogout">退出登录</button>
+        </div>
+      </div>
+      <div class="result" style="margin-top:4px">
+        <b>MiNotes Offline v0.1.0</b> · MIT License · 非官方开源工具<br>
+        云端只读同步；私密笔记解密全部在本机完成。
+      </div>
+    </div>
+    <div class="sheetFoot">
+      <span class="hint" id="setHint">设置保存在 config/app_settings.json</span>
+      <button class="ctl" data-close="mdSettings">取消</button>
+      <button class="ctl primary" id="btnSaveSettings">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 导入 -->
+<div class="overlay" id="mdImport" hidden>
+  <div class="sheet">
+    <div class="sheetHead">
+      <h2>导入本地笔记库</h2>
+      <button class="x" data-close="mdImport"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="sheetBody">
+      <div class="tabs" id="impTabs">
+        <button data-tab="db" class="on">选择 note.db</button>
+        <button data-tab="adb">ADB 从手机拉取</button>
+      </div>
+      <div id="impDB">
+        <div class="webHint">
+          选 <b>note.db</b> 即可。程序会在上一级目录里自动找 <b>files/miui_notes_secret_*</b> 与
+          <b>files/attachment/</b>，私密笔记用 AES-256-CBC 本机解密，不上传任何数据。
+        </div>
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button class="ctl accent" id="btnPickDB">选择 note.db</button>
+        </div>
+      </div>
+      <div id="impADB" hidden>
+        <div class="webHint">
+          需要手机已 root 并授权 adb。程序通过 <b>su -c</b> 读取
+          <b>/data/data/com.miui.notes</b> 的库、密钥与附件，在本机解密后入库。
+        </div>
+        <div style="display:flex;gap:8px;margin-top:12px;align-items:center">
+          <button class="ctl" id="btnScanADB">扫描设备</button>
+          <div class="input" style="flex:1"><select id="adbDevices"><option value="">尚未扫描</option></select></div>
+          <button class="ctl accent" id="btnPullADB">拉取并导入</button>
+        </div>
+      </div>
+      <div class="prog" id="impProgWrap" hidden><i id="impProg"></i></div>
+      <div class="result" id="impResult" hidden></div>
+    </div>
+    <div class="sheetFoot">
+      <span class="hint">导入不会覆盖云端同步的笔记</span>
+      <button class="ctl" data-close="mdImport">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script>
+/* =========================================================
+   MiNotes Offline · 前端
+   单文件内联：Wails 下远程子资源可能加载不到，全部内置最稳。
+   ========================================================= */
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const App = () => (window.go && window.go.main && window.go.main.App) || null;
+
+const state = {
+  boot: null,
+  folders: [],
+  notes: [],
+  folder: "all",
+  query: "",
+  note: null,
+  session: { loggedIn: false },
+  settings: {},
+  theme: "light",
+  selection: { dir: "", mode: "merge", folders: new Set(), images: true, frontmatter: false },
+  busy: { sync: false, qr: false, export: false, import: false },
+};
+
+const ICONS = {
+  list: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+  doc: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h3.6l1.7 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+  img: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 4 3 3-2 4 3"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.4l3 1.8"/>'
+};
+function ico(name, cls) {
+  return `<svg class="${cls || ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.doc}</svg>`;
+}
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function fmtTime(ms) {
+  if (!ms) return "—";
+  const d = new Date(ms);
+  if (isNaN(d.getTime())) return "—";
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const pad = (n) => String(n).padStart(2, "0");
+  if (sameDay) return `今天 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function fmtFull(ms) {
+  if (!ms) return "—";
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function humanSize(n) {
+  if (!n) return "0 B";
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB";
+  return (n / 1073741824).toFixed(2) + " GB";
+}
+
+/* ---------- 主题 ---------- */
+function setTheme(t, persist) {
+  state.theme = t === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = state.theme;
+  $("#icMoon").innerHTML = state.theme === "dark"
+    ? '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>'
+    : '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>';
+  if (persist) saveSettings({ theme: state.theme });
+}
+
+/* ---------- 状态条 ---------- */
+function renderAccount() {
+  const s = state.session || {};
+  const dot = $("#accDot");
+  const name = $("#accName");
+  const av = $("#avatar");
+  const logged = !!s.loggedIn;
+  const expired = !!s.expired;
+  const pill = $("#btnAccount");
+  pill.classList.toggle("online", logged && !expired);
+  pill.classList.toggle("expired", logged && expired);
+  dot.className = "dot " + (expired ? "warn" : logged ? "on" : "off");
+  if (!logged) {
+    name.textContent = "未登录";
+    av.textContent = "M";
+  } else if (expired) {
+    name.textContent = "登录已过期";
+    av.textContent = (s.nickname || "M").slice(0, 1).toUpperCase();
+  } else {
+    name.textContent = s.nickname || ("用户 " + String(s.userId || "").slice(-4));
+    av.textContent = (s.nickname || "M").slice(0, 1).toUpperCase();
+  }
+  if (logged && s.avatar) {
+    av.innerHTML = `<img src="${esc(s.avatar)}" alt="">`;
+  }
+  $("#btnAccount").title = expired ? "点击重新登录" : logged ? `已登录 · 上次同步 ${fmtFull(s.lastSyncAt)}` : "点击登录";
+  $("#loginHint").textContent = expired && s.lastError ? s.lastError : "凭据以 AES-256-GCM 加密存在本机";
+}
+
+function setSyncBusy(on) {
+  state.busy.sync = on;
+  const b = $("#btnSync");
+  b.disabled = on;
+  b.querySelector("svg").classList.toggle("spin", on);
+  b.querySelector("span").textContent = on ? "同步中" : "同步";
+}
+
+/* ---------- 左栏 ---------- */
+function renderFolders() {
+  const wrap = $("#folders");
+  const list = state.folders.length ? state.folders : (state.boot ? state.boot.folders : []);
+  wrap.innerHTML = list.map((f) => `
+    <button class="fitem ${state.folder === f.id ? "on" : ""}" data-id="${esc(f.id)}">
+      ${ico(f.icon || (f.kind === "private" ? "lock" : "folder"))}
+      <span class="nm">${esc(f.name)}</span>
+      <span class="n">${f.count ?? 0}</span>
+    </button>`).join("") + (list.length ? '<div class="fsep"></div>' : "");
+  $$(".fitem", wrap).forEach((el) => el.onclick = () => selectFolder(el.dataset.id));
+}
+
+async function selectFolder(id) {
+  state.folder = id;
+  state.note = null;
+  renderFolders();
+  await loadNotes();
+  $("#readHead").hidden = true;
+  $("#doc").hidden = true;
+  $("#readEmpty").hidden = false;
+}
+
+/* ---------- 中栏 ---------- */
+function renderCards() {
+  const wrap = $("#cards");
+  const list = state.notes;
+  const total = state.boot ? state.boot.stats.notes : list.length;
+  $("#listCount").textContent = state.query
+    ? `命中 ${list.length} 条`
+    : `${list.length} 条笔记`;
+  $("#listHint").textContent = state.query ? "标题 + 正文" : "本地优先，断网可读";
+  if (!list.length) {
+    wrap.innerHTML = `<div class="empty"><div class="box">
+      <div class="art">${ico("list")}</div>
+      <h3>${state.query ? "没有匹配的笔记" : "这里还没有笔记"}</h3>
+      <p>${state.query ? "换个关键词，或清空搜索框看全部。" : "点右上角「同步」从云端拉取，或在左栏导入本地 note.db。"}</p>
+    </div></div>`;
+    return;
+  }
+  wrap.innerHTML = list.map((n) => {
+    const title = (n.title && n.title !== "无标题") ? n.title : (n.snippet || "无标题");
+    const snippet = n.snippet && n.snippet !== title ? n.snippet : "";
+    return `<button class="card ${state.note && state.note.note.id === n.id ? "on" : ""}" data-id="${esc(n.id)}">
+      <div class="ttl">${esc(title)}${n.private ? '<span class="badge lock">私密</span>' : ""}</div>
+      ${snippet ? `<div class="snip">${esc(snippet)}</div>` : ""}
+      <div class="mt">
+        <span class="tag">${ico("clock")}${esc(fmtTime(n.modifiedAt))}</span>
+        ${n.imageCount ? `<span class="tag">${ico("img")}${n.imageCount}</span>` : ""}
+        ${n.private && n.decrypted ? '<span class="badge">私密已解密</span>' : ""}
+        ${n.private && !n.decrypted ? '<span class="badge lock">未解密</span>' : ""}
+      </div>
+    </button>`;
+  }).join("");
+  $$(".card", wrap).forEach((el) => el.onclick = () => openNote(el.dataset.id));
+}
+
+async function loadNotes() {
+  const api = App();
+  if (!api) return;
+  try {
+    const q = state.query.trim();
+    state.notes = await api.ListNotes(state.folder === "all" ? "all" : state.folder, q);
+    renderCards();
+  } catch (e) {
+    toast("读取笔记失败：" + e, "err");
+  }
+}
+
+/* ---------- 阅读器 ---------- */
+async function openNote(id) {
+  const api = App();
+  if (!api) return;
+  try {
+    const v = await api.GetNote(id);
+    state.note = v;
+    const n = v.note;
+    $("#readHead").hidden = false;
+    $("#readEmpty").hidden = true;
+    $("#doc").hidden = false;
+    $("#readTitle").textContent = (n.title && n.title !== "无标题") ? n.title : "无标题";
+    const chips = [
+      `<span class="chip">${ico("folder")}${esc(n.folderName || "未分类")}</span>`,
+      `<span class="chip">${ico("clock")}修改 ${esc(fmtFull(n.modifiedAt))}</span>`,
+    ];
+    if (n.createdAt) chips.push(`<span class="chip">创建 ${esc(fmtFull(n.createdAt))}</span>`);
+    if (n.private) chips.push(`<span class="chip priv">${ico("lock")}${n.decrypted ? "私密已解密" : "私密未解密"}</span>`);
+    if (n.source && n.source !== "cloud") chips.push(`<span class="chip">本地导入</span>`);
+    $("#readMeta").innerHTML = chips.join("");
+    $("#doc").innerHTML = v.html || '<p class="empty">（正文为空）</p>';
+    $("#doc").scrollTop = 0;
+    $("#readBody").scrollTop = 0;
+    renderCards();
+  } catch (e) {
+    toast("打开笔记失败：" + e, "err");
+  }
+}
+
+async function copyMarkdown() {
+  if (!state.note) return;
+  const text = state.note.markdown || "";
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Markdown 已复制到剪贴板", "ok");
+  } catch (e) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    toast("Markdown 已复制", "ok");
+  }
+}
+
+/* ---------- Toast ---------- */
+function toast(text, kind, action) {
+  const wrap = $("#toasts");
+  const el = document.createElement("div");
+  el.className = "toast " + (kind || "");
+  el.innerHTML = `<span class="bar"></span><span class="tx">${esc(text)}</span>`;
+  if (action) {
+    const b = document.createElement("button");
+    b.className = "act";
+    b.textContent = action.label;
+    b.onclick = () => { action.run(); el.remove(); };
+    el.appendChild(b);
+  }
+  const x = document.createElement("button");
+  x.className = "act";
+  x.textContent = "×";
+  x.onclick = () => el.remove();
+  el.appendChild(x);
+  wrap.appendChild(el);
+  const life = action ? 8000 : 4200;
+  setTimeout(() => { el.style.opacity = "0"; el.style.transform = "translateY(-6px)"; el.style.transition = "all .2s"; }, life);
+  setTimeout(() => el.remove(), life + 220);
+}
+
+/* ---------- 弹窗 ---------- */
+function openModal(id) {
+  $$(".overlay").forEach((o) => { if (o.id !== id) o.hidden = true; });
+  $("#" + id).hidden = false;
+}
+function closeModal(id) {
+  $("#" + id).hidden = true;
+  if (id === "mdLogin") { const api = App(); if (api) api.LoginQRStop(); }
+}
+$$("[data-close]").forEach((b) => b.onclick = () => closeModal(b.dataset.close));
+$$(".overlay").forEach((o) => o.addEventListener("mousedown", (e) => { if (e.target === o) closeModal(o.id); }));
+
+/* ---------- 登录 ---------- */
+let qrSeq = 0;
+function setLoginMsg(text, kind) {
+  const el = $("#loginMsg");
+  el.textContent = text || "";
+  el.className = "loginMsg" + (kind ? " " + kind : "");
+}
+async function startQR(force) {
+  const api = App();
+  if (!api) return;
+  if (state.busy.qr && !force) return;
+  state.busy.qr = true;
+  const mySeq = ++qrSeq;
+  const box = $("#qrBox");
+  box.classList.add("busy");
+  setLoginMsg("正在生成二维码…", "busy");
+  try {
+    const info = await api.LoginQRStart();
+    if (mySeq !== qrSeq) return;
+    if (info.imageOk && info.image) {
+      box.innerHTML = `<img alt="登录二维码" src="${info.image}">`;
+      setLoginMsg("用小米手机扫码，并在手机上确认登录", "");
+    } else {
+      box.innerHTML = `<div class="ph">二维码图片没取到<br>可切到「网页登录」</div>`;
+      setLoginMsg(info.hint || "二维码拉取失败", "err");
+    }
+  } catch (e) {
+    if (mySeq !== qrSeq) return;
+    box.innerHTML = `<div class="ph">生成失败<br>可尝试网页登录</div>`;
+    setLoginMsg(String(e), "err");
+  } finally {
+    box.classList.remove("busy");
+    state.busy.qr = false;
+  }
+}
+
+function switchLoginTab(tab) {
+  $$("#loginTabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  $("#paneQR").hidden = tab !== "qr";
+  $("#paneWeb").hidden = tab !== "web";
+  if (tab === "qr") { startQR(false); }
+  else { App() && App().LoginQRStop(); }
+}
+
+async function startWebLogin() {
+  const api = App();
+  if (!api) return;
+  $("#webMsg").textContent = "正在打开登录窗口…";
+  $("#webMsg").className = "loginMsg busy";
+  try {
+    await api.LoginWebStart();
+    $("#webMsg").textContent = "登录窗口已打开，完成登录后会自动关闭并接管";
+    $("#webMsg").className = "loginMsg";
+  } catch (e) {
+    $("#webMsg").textContent = String(e);
+    $("#webMsg").className = "loginMsg err";
+  }
+}
+
+/* ---------- 导出 ---------- */
+function openExport() {
+  const s = state.settings || {};
+  state.selection.dir = s.exportDir || "";
+  state.selection.mode = s.lastExportMode || "merge";
+  state.selection.images = true;
+  state.selection.frontmatter = false;
+  state.selection.folders = new Set([state.folder === "all" ? "all" : state.folder]);
+  $("#expDir").value = state.selection.dir;
+  $("#expImgFolder").value = s.imageFolder || "images";
+  $("#expTitle").value = s.titleStyle || "placeholder";
+  $("#expImages").checked = true;
+  $("#expFront").checked = false;
+  $$("#expModes .rc").forEach((b) => b.classList.toggle("on", b.dataset.mode === state.selection.mode));
+  renderExportFolders();
+  $("#expProgWrap").hidden = true;
+  $("#expProgText").hidden = true;
+  $("#expResult").hidden = true;
+  openModal("mdExport");
+}
+function renderExportFolders() {
+  const all = [{ id: "all", name: "全部笔记", count: state.boot.stats.notes }].concat(
+    state.folders.filter((f) => f.id !== "all")
+  );
+  $("#expFolders").innerHTML = all.map((f) => `
+    <label class="chipSel ${state.selection.folders.has(f.id) ? "on" : ""}" data-id="${esc(f.id)}">
+      <input type="checkbox" ${state.selection.folders.has(f.id) ? "checked" : ""}>
+      ${esc(f.name)}<span style="color:var(--mut-2)">${f.count ?? 0}</span>
+    </label>`).join("");
+  $$("#expFolders .chipSel").forEach((el) => {
+    el.onclick = (e) => {
+      e.preventDefault();
+      const id = el.dataset.id;
+      if (id === "all") {
+        if (state.selection.folders.has("all")) state.selection.folders.clear();
+        else state.selection.folders = new Set(all.map((f) => f.id));
+      } else if (state.selection.folders.has(id)) {
+        state.selection.folders.delete(id);
+        state.selection.folders.delete("all");
+      } else {
+        state.selection.folders.add(id);
+        if (all.filter((f) => f.id !== "all").every((f) => state.selection.folders.has(f.id))) {
+          state.selection.folders.add("all");
+        }
+      }
+      renderExportFolders();
+    };
+  });
+}
+
+async function pickExportDir() {
+  const api = App();
+  if (!api) return;
+  try {
+    const dir = await api.PickExportDir();
+    if (dir) {
+      state.selection.dir = dir;
+      $("#expDir").value = dir;
+    }
+  } catch (e) { toast(String(e), "err"); }
+}
+
+async function doExport() {
+  const api = App();
+  if (!api) return;
+  if (!state.selection.dir) { toast("请先选择输出目录", "warn"); return; }
+  const folderIDs = state.selection.folders.has("all")
+    ? []
+    : Array.from(state.selection.folders).filter((x) => x !== "all");
+  if (!state.selection.folders.size) { toast("至少选一个文件夹", "warn"); return; }
+  state.busy.export = true;
+  $("#btnDoExport").disabled = true;
+  $("#expProgWrap").hidden = false;
+  $("#expProgText").hidden = false;
+  $("#expResult").hidden = true;
+  $("#expProg").style.width = "12%";
+  $("#expPhase").textContent = "正在生成 Markdown…";
+  $("#expPct").textContent = "";
+  try {
+    const res = await api.Export({
+      dir: state.selection.dir,
+      mode: state.selection.mode,
+      folderIds: folderIDs,
+      includeImages: $("#expImages").checked,
+      titleStyle: $("#expTitle").value,
+      frontmatter: $("#expFront").checked,
+      imageFolder: $("#expImgFolder").value || "images",
+      zipName: "",
+    });
+    $("#expProg").style.width = "100%";
+    $("#expPhase").textContent = "完成";
+    $("#expPct").textContent = res.duration || "";
+    const r = $("#expResult");
+    r.hidden = false;
+    r.innerHTML = `<b>${esc(res.message || "导出完成")}</b><br>
+      <span style="color:var(--mut)">${esc(res.path)} · ${humanSize(res.bytes)}</span>`;
+    toast(res.message || "导出完成", "ok");
+    state.settings.exportDir = state.selection.dir;
+  } catch (e) {
+    $("#expPhase").textContent = "导出失败";
+    const r = $("#expResult");
+    r.hidden = false;
+    r.innerHTML = `<span style="color:var(--bad)">${esc(String(e))}</span>`;
+    toast("导出失败：" + e, "err");
+  } finally {
+    state.busy.export = false;
+    $("#btnDoExport").disabled = false;
+  }
+}
+
+/* ---------- 设置 ---------- */
+async function openSettings() {
+  const s = state.settings || {};
+  $("#setConcurrency").value = s.concurrency || 4;
+  $("#setThrottle").value = s.throttleMs ?? 120;
+  $("#setImgFolder").value = s.imageFolder || "images";
+  $("#setTitle").value = s.titleStyle || "placeholder";
+  $("#setDataDir").value = (state.boot && state.boot.dataDir) || "";
+  $$("#setTheme button").forEach((b) => b.classList.toggle("on", b.dataset.theme === state.theme));
+  openModal("mdSettings");
+}
+
+async function saveSettings(patch) {
+  const api = App();
+  if (!api) return;
+  const cur = state.settings || {};
+  const next = Object.assign({}, cur, patch);
+  try {
+    const saved = await api.SaveSettings(next);
+    state.settings = saved;
+    if (patch.theme) setTheme(patch.theme, false);
+  } catch (e) {
+    toast("设置保存失败：" + e, "err");
+  }
+}
+
+async function saveSettingsForm() {
+  const api = App();
+  if (!api) return;
+  const patch = {
+    concurrency: Number($("#setConcurrency").value) || 4,
+    throttleMs: Number($("#setThrottle").value) || 0,
+    imageFolder: $("#setImgFolder").value.trim() || "images",
+    titleStyle: $("#setTitle").value,
+    theme: state.theme,
+  };
+  await saveSettings(patch);
+  toast("设置已保存", "ok");
+  closeModal("mdSettings");
+}
+
+async function migrateDir() {
+  const api = App();
+  if (!api) return;
+  try {
+    const dir = await api.PickExportDir();
+    if (!dir) return;
+    if (!confirm(`把数据迁到：\n${dir}\n\n完成后需要重启，旧目录会保留一份。`)) return;
+    const to = await api.MigrateDataDir(dir);
+    toast("已迁移到 " + to, "ok", { label: "立即重启", run: () => api.RestartApp() });
+  } catch (e) { toast("迁移失败：" + e, "err"); }
+}
+
+/* ---------- 导入 ---------- */
+function switchImportTab(tab) {
+  $$("#impTabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  $("#impDB").hidden = tab !== "db";
+  $("#impADB").hidden = tab !== "adb";
+}
+
+async function pickDB() {
+  const api = App();
+  if (!api) return;
+  try {
+    const p = await api.PickNoteDB();
+    if (!p) return;
+    runImport(() => api.ImportLocalDB(p), "正在读取 note.db 并解密私密笔记…");
+  } catch (e) { toast(String(e), "err"); }
+}
+
+async function scanADB() {
+  const api = App();
+  if (!api) return;
+  try {
+    const devs = await api.ADBDevices();
+    const sel = $("#adbDevices");
+    if (!devs.length) {
+      sel.innerHTML = '<option value="">没有检测到设备</option>';
+      toast("没有检测到设备，请检查 USB 调试与授权", "warn");
+      return;
+    }
+    sel.innerHTML = devs.map((d) => `<option value="${esc(d.serial)}">${esc(d.serial)} · ${esc(d.state)}</option>`).join("");
+    toast(`检测到 ${devs.length} 台设备`, "ok");
+  } catch (e) { toast("扫描失败：" + e, "err"); }
+}
+
+async function pullADB() {
+  const api = App();
+  if (!api) return;
+  const serial = $("#adbDevices").value;
+  if (!serial) { toast("先扫描并选择设备", "warn"); return; }
+  runImport(() => api.ADBPull(serial), "正在通过 adb 拉取并解密…");
+}
+
+async function runImport(fn, phase) {
+  if (state.busy.import) return;
+  state.busy.import = true;
+  $("#impProgWrap").hidden = false;
+  $("#impProg").style.width = "25%";
+  $("#impResult").hidden = false;
+  $("#impResult").textContent = phase;
+  try {
+    $("#impProg").style.width = "70%";
+    const res = await fn();
+    $("#impProg").style.width = "100%";
+    $("#impResult").innerHTML = `<b>${esc(res.message || "导入完成")}</b><br>
+      <span style="color:var(--mut)">笔记 ${res.notes} · 私密 ${res.private} · 解密 ${res.decrypted} · 图片 ${res.images}</span>`;
+    toast("导入完成", "ok");
+    await refreshAll();
+  } catch (e) {
+    $("#impResult").innerHTML = `<span style="color:var(--bad)">${esc(String(e))}</span>`;
+    toast("导入失败：" + e, "err");
+  } finally {
+    state.busy.import = false;
+  }
+}
+
+/* ---------- 刷新 ---------- */
+async function refreshAll() {
+  const api = App();
+  if (!api) return;
+  applyBootstrap(await api.Bootstrap());
+  await loadNotes();
+}
+
+function applyBootstrap(boot) {
+  state.boot = boot;
+  state.folders = boot.folders || [];
+  state.settings = boot.settings || {};
+  state.session = boot.session || { loggedIn: false };
+  renderFolders();
+  renderAccount();
+  renderStats();
+}
+
+function renderStats() {
+  const s = (state.boot && state.boot.stats) || {};
+  $("#statNotes").textContent = s.notes ? s.notes.toLocaleString() : "0";
+  $("#statImages").textContent = s.images ? s.images.toLocaleString() : "0";
+  $("#statSync").textContent = s.lastSync ? fmtTime(s.lastSync * 1000) : "尚未同步";
+}
+
+/* ---------- 事件 ---------- */
+function bindEvents() {
+  $("#btnTheme").onclick = () => setTheme(state.theme === "dark" ? "light" : "dark", true);
+  $("#btnSync").onclick = async () => {
+    const api = App();
+    if (!api) return;
+    if (!state.session.loggedIn) { openLogin(); return; }
+    if (state.busy.sync) return;
+    setSyncBusy(true);
+    try {
+      const stats = await api.SyncNow();
+      toast(stats.message || "同步完成", "ok");
+      await refreshAll();
+    } catch (e) {
+      toast("同步失败：" + e, "err");
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+  $("#btnExport").onclick = openExport;
+  $("#btnSettings").onclick = openSettings;
+  $("#btnAccount").onclick = () => {
+    const s = state.session;
+    if (!s.loggedIn || s.expired) openLogin();
+    else openModal("mdSettings");
+  };
+  $("#btnImport").onclick = () => openModal("mdImport");
+
+  $("#q").addEventListener("input", debounce((e) => {
+    state.query = e.target.value;
+    loadNotes();
+  }, 160));
+  $("#q").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; state.query = ""; loadNotes(); } });
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#q").focus(); $("#q").select(); }
+    if (e.key === "Escape") {
+      const open = $$(".overlay").find((o) => !o.hidden);
+      if (open) closeModal(open.id);
+    }
+  });
+  $("#btnCopy").onclick = copyMarkdown;
+
+  $$("#loginTabs button").forEach((b) => b.onclick = () => switchLoginTab(b.dataset.tab));
+  $("#btnQRRefresh").onclick = () => startQR(true);
+  $("#btnSwitchWeb").onclick = () => switchLoginTab("web");
+  $("#btnWebOpen").onclick = startWebLogin;
+  $("#btnWebStop").onclick = () => { App() && App().LoginWebStop(); $("#webMsg").textContent = "已关闭登录窗口"; };
+
+  $$("#expModes .rc").forEach((b) => b.onclick = () => {
+    state.selection.mode = b.dataset.mode;
+    $$("#expModes .rc").forEach((x) => x.classList.toggle("on", x === b));
+  });
+  $("#btnPickDir").onclick = pickExportDir;
+  $("#btnDoExport").onclick = doExport;
+
+  $$("#impTabs button").forEach((b) => b.onclick = () => switchImportTab(b.dataset.tab));
+  $("#btnPickDB").onclick = pickDB;
+  $("#btnScanADB").onclick = scanADB;
+  $("#btnPullADB").onclick = pullADB;
+
+  $$("#setTheme button").forEach((b) => b.onclick = () => {
+    setTheme(b.dataset.theme, false);
+    $$("#setTheme button").forEach((x) => x.classList.toggle("on", x === b));
+  });
+  $("#btnSaveSettings").onclick = saveSettingsForm;
+  $("#btnOpenData").onclick = () => App() && App().RevealDir("");
+  $("#btnMigrate").onclick = migrateDir;
+  $("#btnReloadData").onclick = async () => {
+    try {
+      applyBootstrap(await App().ReloadDB());
+      await loadNotes();
+      toast("本地库已重载", "ok");
+    } catch (e) { toast("重载失败：" + e, "err"); }
+  };
+  $("#btnRelogin").onclick = () => { closeModal("mdSettings"); openLogin(); };
+  $("#btnLogout").onclick = async () => {
+    if (!confirm("退出登录后本地笔记仍保留，确认退出？")) return;
+    try {
+      await App().Logout();
+      state.session = { loggedIn: false };
+      renderAccount();
+      toast("已退出登录", "ok");
+      closeModal("mdSettings");
+    } catch (e) { toast(String(e), "err"); }
+  };
+}
+
+function debounce(fn, ms) {
+  let t = 0;
+  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+
+function openLogin() {
+  openModal("mdLogin");
+  switchLoginTab("qr");
+  if (state.session.expired && state.session.lastError) setLoginMsg(state.session.lastError, "err");
+}
+
+function bindBackendEvents() {
+  const rt = window.runtime;
+  if (!rt || !rt.EventsOn) return;
+  rt.EventsOn("auth:ok", (d) => {
+    state.session = d.session;
+    renderAccount();
+    setLoginMsg("登录成功，正在同步…", "ok");
+    setTimeout(() => closeModal("mdLogin"), 700);
+    toast("登录成功", "ok");
+  });
+  rt.EventsOn("weblogin:ok", (d) => {
+    state.session = d.session;
+    renderAccount();
+    closeModal("mdLogin");
+    toast("网页登录成功，已接管登录状态", "ok");
+  });
+  rt.EventsOn("weblogin:fail", (d) => {
+    const m = $("#webMsg");
+    m.textContent = d.message || "网页登录失败";
+    m.className = "loginMsg err";
+    toast("网页登录失败：" + (d.message || ""), "err");
+  });
+  rt.EventsOn("auth:expired", (d) => {
+    state.session = d.session || state.session;
+    renderAccount();
+    toast("登录已过期（" + ((d.session && d.session.lastError) || "70016") + "）", "warn", {
+      label: "重新登录", run: openLogin,
+    });
+  });
+  rt.EventsOn("auth:alive", (d) => { state.session = d.session || state.session; renderAccount(); });
+  rt.EventsOn("auth:state", (d) => { state.session = d.session || { loggedIn: false }; renderAccount(); });
+  rt.EventsOn("auth:logout", (d) => { state.session = (d && d.session) || { loggedIn: false }; renderAccount(); });
+  rt.EventsOn("auth:fail", (d) => {
+    setLoginMsg((d.title || "登录失败") + "：" + (d.message || ""), "err");
+    toast((d.title || "登录失败") + "：" + (d.message || ""), "err");
+  });
+  rt.EventsOn("sync:start", () => setSyncBusy(true));
+  rt.EventsOn("sync:progress", (d) => {
+    if (d.phase === "notes" && d.total) {
+      $("#statSync").textContent = `同步 ${d.done}/${d.total}`;
+    }
+  });
+  rt.EventsOn("sync:done", async (d) => {
+    setSyncBusy(false);
+    await refreshAll();
+    if (!d || !d.message) toast("同步完成", "ok");
+  });
+  rt.EventsOn("sync:error", (d) => { setSyncBusy(false); toast("同步失败：" + (d.message || ""), "err"); });
+  rt.EventsOn("folders:refresh", (list) => { state.folders = list; renderFolders(); });
+  rt.EventsOn("notes:refresh", () => loadNotes());
+  rt.EventsOn("toast", (d) => toast(d.text || "", d.kind || ""));
+  rt.EventsOn("import:done", () => toast("本地库导入完成", "ok"));
+}
+
+/* ---------- 启动 ---------- */
+async function boot() {
+  bindEvents();
+  bindBackendEvents();
+  const api = App();
+  if (!api) {
+    toast("未检测到后端绑定，界面以演示模式运行", "warn");
+    return;
+  }
+  try {
+    const b = await api.Bootstrap();
+    state.boot = b;
+    state.folders = b.folders;
+    state.settings = b.settings || {};
+    state.session = b.session || { loggedIn: false };
+    setTheme(b.settings && b.settings.theme === "dark" ? "dark" : "light", false);
+    renderFolders();
+    renderAccount();
+    renderStats();
+    await loadNotes();
+    if (b.stats && b.stats.notes === 0) {
+      // 空库时直接提示下一步，不摆一个死界面
+      $("#readEmpty").querySelector("h3").textContent = "本地还没有笔记";
+      $("#readEmpty").querySelector("p").innerHTML = "点右上角「同步」扫码登录后拉取云端笔记，或在左栏「导入」选本地 note.db。";
+    }
+  } catch (e) {
+    toast("读取本地数据失败：" + e, "err");
+  }
+}
+
+document.addEventListener("DOMContentLoaded", boot);
+</script>
+</body>
+</html>

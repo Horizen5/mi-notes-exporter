@@ -1,0 +1,727 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"minotesoffline/internal/config"
+	"minotesoffline/internal/minote"
+	"minotesoffline/internal/pathx"
+	"minotesoffline/internal/weblogin"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+const appVersion = "0.1.0"
+
+// App 是绑定给前端的主对象。所有导出方法都会变成 window.go.main.App.*。
+type App struct {
+	ctx context.Context
+
+	mu       sync.Mutex
+	layout   pathx.Layout
+	db       *minote.DB
+	store    *config.Store
+	settings config.Settings
+
+	client *minote.Client
+	auth   *minote.Auth
+	engine *minote.Engine
+	web    *weblogin.Login
+
+	syncMu  sync.Mutex
+	syncing bool
+	webStop context.CancelFunc
+	boot    sync.Once
+}
+
+// NewApp 同步打开本地库：Wails 的 OnStartup 与前端首个请求存在竞争，
+// 数据层必须在构造期就绪，否则首屏会打空。
+func NewApp() *App {
+	layout, err := pathx.Current()
+	if err != nil {
+		// 极端环境（LOCALAPPDATA 缺失）退到用户目录，保证还能启动
+		home, _ := os.UserHomeDir()
+		layout = pathx.At(filepath.Join(home, "MiNotesOffline"))
+	}
+	_ = layout.Ensure()
+
+	settings, _ := config.LoadSettings(layout.AppSettings())
+	settings.Normalize()
+
+	dbPath := layout.DBPath()
+	if settings.CustomDataDir != "" {
+		custom := filepath.Join(settings.CustomDataDir, "notes.db")
+		if _, err := os.Stat(custom); err == nil {
+			dbPath = custom
+		}
+	}
+	db, err := minote.OpenDB(dbPath)
+	if err != nil {
+		// 库坏了就换一个名字重来，不让用户卡在启动
+		backup := dbPath + ".broken-" + time.Now().Format("20060102-150405")
+		_ = os.Rename(dbPath, backup)
+		db, _ = minote.OpenDB(dbPath)
+	}
+
+	store, _ := config.NewStore(layout.SyncConfig())
+	client := minote.NewClient()
+	if store != nil {
+		applyCookies(client, store.Get())
+	}
+
+	app := &App{
+		layout:   layout,
+		db:       db,
+		store:    store,
+		settings: settings,
+		client:   client,
+	}
+	app.auth = minote.NewAuth(client, store, app.emit)
+	app.engine = &minote.Engine{
+		DB:          db,
+		Client:      client,
+		Notify:      app.emit,
+		ImagesDir:   layout.ImagesDir(),
+		Concurrency: settings.Concurrency,
+		ThrottleMs:  settings.ThrottleMs,
+	}
+	app.web = weblogin.New(filepath.Join(layout.WebviewDir(), "login_profile"))
+	return app
+}
+
+func applyCookies(c *minote.Client, s config.Session) {
+	if s.UserID != "" {
+		c.SetCookie("userId", s.UserID)
+	}
+	if s.CUserID != "" {
+		c.SetCookie("cUserId", s.CUserID)
+	}
+	if s.ServiceToken != "" {
+		c.SetCookie("serviceToken", s.ServiceToken)
+	}
+	if s.PassToken != "" {
+		c.SetCookie("passToken", s.PassToken)
+	}
+	if s.Ssecurity != "" {
+		c.SetCookie("ssecurity", s.Ssecurity)
+	}
+}
+
+func (a *App) emit(event string, payload any) {
+	if a.ctx == nil {
+		return
+	}
+	runtime.EventsEmit(a.ctx, event, payload)
+}
+
+// startup 只做轻量动作：0ms 阻塞打开工作台，1s 后再验票。
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	go func() {
+		time.Sleep(1 * time.Second)
+		a.bootCheck()
+	}()
+}
+
+// bootCheck 启动自检：有效就静默增量同步，70016 才标过期，断网保留凭据。
+// 用 sync.Once 保证一个进程里只验一次票。
+func (a *App) bootCheck() {
+	a.boot.Do(a.doBootCheck)
+}
+
+func (a *App) doBootCheck() {
+	sess := a.store.Get()
+	if sess.ServiceToken == "" {
+		a.emit("auth:state", map[string]any{"session": minote.Public(sess)})
+		return
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
+	defer cancel()
+	ok, expired, err := a.auth.Verify(ctx)
+	switch {
+	case ok:
+		if _, e := a.store.MarkAlive(); e == nil {
+			applyCookies(a.client, a.store.Get())
+		}
+		a.emitSession("auth:alive")
+		go a.syncSilently()
+	case expired:
+		a.store.MarkExpired("登录已过期（" + shortErr(err) + "）")
+		a.emitSession("auth:expired")
+	default:
+		// 网络类错误：只提示，不翻过期
+		a.emit("toast", map[string]any{
+			"kind": "warn", "text": "暂时连不上小米服务，已保留登录状态，稍后可手动同步",
+		})
+		a.emitSession("auth:alive")
+	}
+}
+
+func shortErr(err error) string {
+	if err == nil {
+		return "70016"
+	}
+	var ae *minote.APIError
+	if errors.As(err, &ae) {
+		if ae.Code != "" {
+			return ae.Code
+		}
+		if ae.Status != 0 {
+			return fmt.Sprint(ae.Status)
+		}
+	}
+	s := err.Error()
+	if len(s) > 80 {
+		s = s[:80]
+	}
+	return s
+}
+
+func (a *App) emitSession(event string) {
+	a.emit(event, map[string]any{"session": minote.Public(a.store.Get())})
+}
+
+func (a *App) syncSilently() {
+	if _, err := a.SyncNow(); err != nil {
+		a.emit("sync:error", map[string]any{"message": err.Error()})
+	}
+}
+
+// ---------- 首屏 ----------
+
+type FolderView struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`
+	Count int    `json:"count"`
+	Icon  string `json:"icon"`
+}
+
+type Bootstrap struct {
+	Version  string               `json:"version"`
+	Stats    minote.Stats         `json:"stats"`
+	Session  minote.PublicSession `json:"session"`
+	Settings config.Settings      `json:"settings"`
+	Folders  []FolderView         `json:"folders"`
+	DataDir  string               `json:"dataDir"`
+	DBPath   string               `json:"dbPath"`
+	ADB      bool                 `json:"adb"`
+}
+
+// Bootstrap 返回首屏所需的全部数据，一次调用完成。
+func (a *App) Bootstrap() Bootstrap {
+	stats := a.db.Stats()
+	stats.DBBytes = fileSize(a.layout.DBPath())
+	return Bootstrap{
+		Version:  appVersion,
+		Stats:    stats,
+		Session:  minote.Public(a.store.Get()),
+		Settings: a.settings,
+		Folders:  a.folderViews(),
+		DataDir:  a.layout.Root,
+		DBPath:   a.layout.DBPath(),
+		ADB:      minote.FindADB() != "",
+	}
+}
+
+func (a *App) folderViews() []FolderView {
+	stats := a.db.Stats()
+	out := []FolderView{
+		{ID: "all", Name: "全部笔记", Kind: "all", Count: stats.Notes, Icon: "list"},
+	}
+	folders, err := a.db.Folders()
+	if err == nil {
+		var uncategorized, private *minote.Folder
+		var users []minote.Folder
+		for i := range folders {
+			f := folders[i]
+			switch f.ID {
+			case "0":
+				uncategorized = &folders[i]
+			case "-4":
+				private = &folders[i]
+			default:
+				users = append(users, f)
+			}
+		}
+		if uncategorized != nil && uncategorized.Count > 0 {
+			out = append(out, FolderView{ID: "0", Name: "未分类", Kind: "uncategorized", Count: uncategorized.Count, Icon: "doc"})
+		}
+		for _, f := range users {
+			out = append(out, FolderView{ID: f.ID, Name: f.Name, Kind: "user", Count: f.Count, Icon: "folder"})
+		}
+		if private != nil {
+			out = append(out, FolderView{ID: "-4", Name: "私密笔记", Kind: "private", Count: private.Count, Icon: "lock"})
+		} else {
+			out = append(out, FolderView{ID: "-4", Name: "私密笔记", Kind: "private", Count: 0, Icon: "lock"})
+		}
+	}
+	return out
+}
+
+// ListNotes 按文件夹 + 关键词查询。
+func (a *App) ListNotes(folderID, query string) ([]minote.NoteMeta, error) {
+	return a.db.NotesInFolder(folderID, query)
+}
+
+// NoteView 是阅读器需要的数据。
+type NoteView struct {
+	Note       minote.Note    `json:"note"`
+	HTML       string         `json:"html"`
+	Markdown   string         `json:"markdown"`
+	Images     []minote.Image `json:"images"`
+	FolderName string         `json:"folderName"`
+}
+
+func (a *App) GetNote(id string) (NoteView, error) {
+	n, err := a.db.GetNote(id)
+	if err != nil {
+		return NoteView{}, fmt.Errorf("笔记不存在或已删除")
+	}
+	imgs, _ := a.db.ImagesFor(n.ID)
+	ref := map[string]string{}
+	for _, im := range imgs {
+		ref[im.FileID] = im.Name
+	}
+	html := minote.BodyToHTML(n.Content, minote.RenderOptions{Images: func(k string) (string, bool) {
+		v, ok := ref[k]
+		return v, ok
+	}})
+	if n.Private && !n.Decrypted && minote.LooksEncrypted(n.Content) {
+		html = `<p class="miss">这条私密笔记仍是密文。通过「导入」选择手机上的 note.db（含 files/miui_notes_secret_*）后会自动解密。</p>`
+	}
+	images := map[string]string{}
+	for _, im := range imgs {
+		images[im.FileID] = a.settings.ImageFolder + "/" + im.Name
+	}
+	md := minote.NoteMarkdown(n, minote.ExportOptions{
+		TitleStyle:  a.settings.TitleStyle,
+		Frontmatter: true,
+		ImageFolder: a.settings.ImageFolder,
+	}, images)
+	return NoteView{Note: n, HTML: html, Markdown: md, Images: imgs, FolderName: n.FolderName}, nil
+}
+
+// CopyMarkdown 返回单条笔记的 Markdown，前端写入剪贴板。
+func (a *App) CopyMarkdown(id string) (string, error) {
+	v, err := a.GetNote(id)
+	if err != nil {
+		return "", err
+	}
+	return v.Markdown, nil
+}
+
+// ---------- 同步 ----------
+
+// SyncNow 单实例增量同步。
+func (a *App) SyncNow() (minote.SyncStats, error) {
+	a.syncMu.Lock()
+	if a.syncing {
+		a.syncMu.Unlock()
+		return minote.SyncStats{}, errors.New("同步正在进行中")
+	}
+	sess := a.store.Get()
+	if sess.ServiceToken == "" {
+		a.syncMu.Unlock()
+		return minote.SyncStats{}, errors.New("尚未登录")
+	}
+	a.syncing = true
+	a.syncMu.Unlock()
+	defer func() {
+		a.syncMu.Lock()
+		a.syncing = false
+		a.syncMu.Unlock()
+	}()
+
+	a.engine.Concurrency = a.settings.Concurrency
+	a.engine.ThrottleMs = a.settings.ThrottleMs
+	a.emit("sync:start", map[string]any{"at": time.Now().Unix()})
+
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	stats, err := a.engine.Run(ctx)
+	if err != nil {
+		if minote.IsAuthExpired(err) {
+			a.store.MarkExpired("同步时返回 " + shortErr(err))
+			a.emitSession("auth:expired")
+		}
+		return stats, err
+	}
+	a.store.Patch(func(s *config.Session) { s.LastSyncAt = time.Now().Unix() })
+	a.emit("sync:done", stats)
+	a.emit("folders:refresh", a.folderViews())
+	return stats, nil
+}
+
+// VerifyNow 手动验票。
+func (a *App) VerifyNow() (minote.PublicSession, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+	ok, expired, err := a.auth.Verify(ctx)
+	if expired {
+		a.store.MarkExpired("手动验票返回 " + shortErr(err))
+		a.emitSession("auth:expired")
+		return minote.Public(a.store.Get()), err
+	}
+	if ok {
+		a.store.MarkAlive()
+		a.emitSession("auth:alive")
+		return minote.Public(a.store.Get()), nil
+	}
+	if err != nil {
+		return minote.Public(a.store.Get()), err
+	}
+	return minote.Public(a.store.Get()), errors.New("尚未登录")
+}
+
+// ---------- 登录 ----------
+
+// LoginQRStart 生成二维码并启动单实例长轮询。
+func (a *App) LoginQRStart() (minote.QRInfo, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 25*time.Second)
+	defer cancel()
+	return a.auth.StartQR(ctx)
+}
+
+// LoginQRStop 关闭登录弹窗时停止轮询。
+func (a *App) LoginQRStop() { a.auth.StopQR() }
+
+// LoginWebStart 打开 WebView2 内核的官方登录窗口，成功后自动接管 Cookie。
+func (a *App) LoginWebStart() error {
+	a.LoginWebStop()
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.webStop = cancel
+	a.emit("weblogin:opening", map[string]any{"url": a.web.StartURL})
+	go func() {
+		defer cancel()
+		cookies, err := a.web.Run(ctx)
+		if err != nil {
+			a.emit("weblogin:fail", map[string]any{"message": err.Error()})
+			return
+		}
+		sess, err := a.auth.AdoptCookies(a.ctx, cookies)
+		if err != nil {
+			a.emit("weblogin:fail", map[string]any{"message": err.Error()})
+			return
+		}
+		a.emit("weblogin:ok", map[string]any{"session": minote.Public(sess)})
+		go a.syncSilently()
+	}()
+	return nil
+}
+
+// LoginWebStop 取消登录窗口。
+func (a *App) LoginWebStop() {
+	if a.webStop != nil {
+		a.webStop()
+		a.webStop = nil
+	}
+	a.web.Stop()
+}
+
+// Logout 清空凭据，本地笔记保留。
+func (a *App) Logout() error {
+	a.auth.StopQR()
+	a.LoginWebStop()
+	if err := a.store.Clear(); err != nil {
+		return err
+	}
+	a.client = minote.NewClient()
+	a.auth.Client = a.client
+	a.engine.Client = a.client
+	a.emitSession("auth:logout")
+	return nil
+}
+
+// ---------- 设置 ----------
+
+func (a *App) GetSettings() config.Settings { return a.settings }
+
+// SaveSettings 持久化并即时生效。
+func (a *App) SaveSettings(s config.Settings) (config.Settings, error) {
+	s.Normalize()
+	if s.CustomDataDir != "" {
+		if st, err := os.Stat(s.CustomDataDir); err != nil || !st.IsDir() {
+			return a.settings, errors.New("自定义数据目录不存在")
+		}
+	}
+	if err := config.SaveSettings(a.layout.AppSettings(), s); err != nil {
+		return a.settings, err
+	}
+	a.settings = s
+	a.engine.Concurrency = s.Concurrency
+	a.engine.ThrottleMs = s.ThrottleMs
+	return s, nil
+}
+
+// PickExportDir 打开 Windows 原生目录选择器。
+func (a *App) PickExportDir() (string, error) {
+	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title:                "选择导出目录（可直接选 Obsidian 仓库）",
+		DefaultDirectory:     a.defaultExportDir(),
+		CanCreateDirectories: true,
+	})
+	return dir, err
+}
+
+func (a *App) defaultExportDir() string {
+	if a.settings.ExportDir != "" {
+		return a.settings.ExportDir
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, "Desktop")
+	}
+	return a.layout.Root
+}
+
+// RevealDir 在资源管理器里打开目录。
+func (a *App) RevealDir(path string) {
+	if path == "" {
+		path = a.layout.Root
+	}
+	openFolder(path)
+}
+
+// ---------- 导出 ----------
+
+// Export 执行导出，返回落盘结果。
+func (a *App) Export(opt minote.ExportOptions) (minote.ExportResult, error) {
+	if opt.TitleStyle == "" {
+		opt.TitleStyle = a.settings.TitleStyle
+	}
+	if opt.ImageFolder == "" {
+		opt.ImageFolder = a.settings.ImageFolder
+	}
+	res, err := a.engine.Export(a.ctx, opt)
+	if err != nil {
+		return res, err
+	}
+	a.settings.ExportDir = filepath.Dir(res.Path)
+	if opt.Mode != minote.ModeZip {
+		a.settings.ExportDir = opt.Dir
+	}
+	a.settings.LastExportMode = opt.Mode
+	a.settings.LastExportAt = time.Now().Unix()
+	_ = config.SaveSettings(a.layout.AppSettings(), a.settings)
+	return res, nil
+}
+
+// ---------- 本地库导入 ----------
+
+// PickNoteDB 选择本地 note.db。
+func (a *App) PickNoteDB() (string, error) {
+	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "选择 note.db（小米便签本地数据库）",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "SQLite 数据库 (*.db)", Pattern: "*.db"},
+			{DisplayName: "所有文件", Pattern: "*.*"},
+		},
+	})
+}
+
+// ImportLocalDB 导入 note.db，自动在上级目录找密钥与附件。
+func (a *App) ImportLocalDB(dbPath string) (minote.ImportResult, error) {
+	if dbPath == "" {
+		return minote.ImportResult{}, errors.New("没有选择数据库文件")
+	}
+	if st, err := os.Stat(dbPath); err != nil || st.IsDir() {
+		return minote.ImportResult{}, errors.New("数据库文件不存在")
+	}
+	a.emit("import:start", map[string]any{"path": dbPath})
+	dumpDir := filepath.Dir(filepath.Dir(dbPath)) // .../databases/note.db → 上一级
+	res, err := a.engine.ImportLocalDB(a.ctx, dbPath, dumpDir, "localdb")
+	if err != nil {
+		return res, err
+	}
+	a.emit("import:done", res)
+	a.emit("folders:refresh", a.folderViews())
+	a.emit("notes:refresh", nil)
+	return res, nil
+}
+
+// ADBDevices 列出已连接设备。
+func (a *App) ADBDevices() ([]minote.Device, error) {
+	adb := minote.FindADB()
+	if adb == "" {
+		return nil, errors.New("没有找到 adb.exe，请安装 platform-tools 并加入 PATH")
+	}
+	return minote.ListDevices(a.ctx, adb)
+}
+
+// ADBPull 通过 root 拉取手机库并自动解密导入。
+func (a *App) ADBPull(serial string) (minote.ImportResult, error) {
+	adb := minote.FindADB()
+	if adb == "" {
+		return minote.ImportResult{}, errors.New("没有找到 adb.exe")
+	}
+	work := filepath.Join(a.layout.DataDir(), "import_tmp", time.Now().Format("20060102-150405"))
+	defer os.RemoveAll(work)
+	a.emit("import:start", map[string]any{"path": "adb:" + serial})
+	dump, err := minote.PullDump(a.ctx, adb, serial, work)
+	if err != nil {
+		return minote.ImportResult{}, err
+	}
+	res, err := a.engine.ImportLocalDB(a.ctx,
+		filepath.Join(dump, "databases", "note.db"), dump, "adb")
+	if err != nil {
+		return res, err
+	}
+	a.emit("import:done", res)
+	a.emit("folders:refresh", a.folderViews())
+	a.emit("notes:refresh", nil)
+	return res, nil
+}
+
+// ---------- 数据目录迁移 ----------
+
+// MigrateDataDir 把 config/ 与 data/ 复制到新目录并切换指针。
+// WebView 缓存不搬，重启后自动重建。
+func (a *App) MigrateDataDir(newRoot string) (string, error) {
+	if newRoot == "" {
+		return "", errors.New("请选择目录")
+	}
+	abs, err := filepath.Abs(newRoot)
+	if err != nil {
+		return "", err
+	}
+	if samePath(abs, a.layout.Root) {
+		return abs, errors.New("目标目录与当前目录相同")
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return "", err
+	}
+	a.syncMu.Lock()
+	defer a.syncMu.Unlock()
+	if a.syncing {
+		return "", errors.New("同步进行中，稍后再迁移")
+	}
+	// 先关库，避免复制到半截 WAL
+	if a.db != nil {
+		a.db.Close()
+	}
+	for _, sub := range []string{"config", "data"} {
+		if err := copyTree(filepath.Join(a.layout.Root, sub), filepath.Join(abs, sub)); err != nil {
+			a.reopenDB()
+			return "", fmt.Errorf("复制 %s 失败: %w", sub, err)
+		}
+	}
+	if err := pathx.SetRoot(abs); err != nil {
+		a.reopenDB()
+		return "", err
+	}
+	a.layout = pathx.At(abs)
+	a.reopenDB()
+	// 依赖路径的组件全部改指向新目录，避免继续读写旧位置
+	a.engine.ImagesDir = a.layout.ImagesDir()
+	a.engine.DB = a.db
+	sess := a.store.Get()
+	if st, err := config.NewStore(a.layout.SyncConfig()); err == nil {
+		if _, err := st.Commit(sess); err == nil {
+			a.store = st
+			a.auth.Store = st
+		}
+	}
+	a.web = weblogin.New(filepath.Join(a.layout.WebviewDir(), "login_profile"))
+	a.settings.CustomDataDir = abs
+	_ = config.SaveSettings(a.layout.AppSettings(), a.settings)
+	return abs, nil
+}
+
+func (a *App) reopenDB() {
+	db, err := minote.OpenDB(a.layout.DBPath())
+	if err == nil {
+		a.db = db
+		a.engine.DB = db
+	}
+}
+
+// ReloadDB 重新打开本地库（外部替换了 notes.db 时用）。
+func (a *App) ReloadDB() Bootstrap {
+	a.syncMu.Lock()
+	defer a.syncMu.Unlock()
+	if a.db != nil {
+		a.db.Close()
+	}
+	a.reopenDB()
+	return a.Bootstrap()
+}
+
+// RestartApp 由前端「立即重启」调用。
+func (a *App) RestartApp() {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	cmd := execCommand(exe, "--restarted")
+	_ = cmd.Start()
+	runtime.Quit(a.ctx)
+}
+
+func samePath(a, b string) bool {
+	aa, _ := filepath.Abs(a)
+	bb, _ := filepath.Abs(b)
+	return strings.EqualFold(filepath.Clean(aa), filepath.Clean(bb))
+}
+
+func copyTree(src, dst string) error {
+	info, err := os.Stat(src)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !info.IsDir() {
+		return copyFileContent(src, dst)
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := copyTree(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyFileContent(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+func fileSize(p string) int64 {
+	if st, err := os.Stat(p); err == nil {
+		return st.Size()
+	}
+	return 0
+}

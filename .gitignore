@@ -15,3 +15,20 @@ root/便签导出/
 *.db-shm
 __pycache__/
 *.pyc
+
+# 桌面端：二进制产物与本地数据绝不入库（发布走 Release 挂附件）
+*.exe
+*.dll
+*.sys
+desktop/build/bin/
+desktop/build/archive/
+desktop/frontend/wailsjs/
+*.db
+desktop/data/
+sync_config.json
+app_settings.json
+webview2_cache/
+import_tmp/
+node_modules/
+.idea/
+.vscode/

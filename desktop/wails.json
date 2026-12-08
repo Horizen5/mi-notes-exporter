@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "MiNotesOffline",
+  "outputfilename": "MiNotesOffline_v0.1.0",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dev:watcher": "",
+  "frontend:dev:serverUrl": "",
+  "author": {
+    "name": "MiNotes Offline contributors",
+    "email": ""
+  },
+  "info": {
+    "companyName": "MiNotes Offline",
+    "productName": "MiNotes Offline",
+    "productVersion": "0.1.0",
+    "copyright": "Copyright (c) 2026 MiNotes Offline contributors. MIT License.",
+    "comments": "Offline notebook workbench and batch exporter for Xiaomi Notes. Unofficial open-source tool."
+  }
+}
