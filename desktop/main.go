@@ -68,9 +68,19 @@ func main() {
 	}
 }
 
-// assetsMiddleware 把 /img/ 指到本地图片缓存，其余交给内嵌前端。
+// assetsMiddleware 把 /img/ 指到本地图片缓存、/avatar 指到头像缓存，其余交给内嵌前端。
 func (a *App) assetsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/avatar" || r.URL.Path == "/avatar.jpg" {
+			path := a.AvatarFile()
+			if path == "" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-cache")
+			http.ServeFile(w, r, path)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/img/") {
 			name := strings.TrimPrefix(r.URL.Path, "/img/")
 			if name == "" || strings.Contains(name, "..") || strings.ContainsAny(name, `\/:`) {

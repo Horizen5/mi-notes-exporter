@@ -230,6 +230,52 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
 .chipSel.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
 .chipSel input{display:none}
 
+/* 同步范围 / 停止按钮 / 账号面板 */
+.scopeSel{height:var(--ctl-h);display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line-2);
+  border-radius:var(--r);background:var(--panel);max-width:198px}
+.scopeSel:hover{background:var(--panel-2);border-color:var(--line-2)}
+.scopeSel svg{width:14px;height:14px;flex:0 0 14px;color:var(--mut)}
+.scopeSel select{flex:1;min-width:0;border:none;outline:none;background:none;color:var(--ink-2);font-size:12.5px}
+.ctl.danger{background:var(--bad);border-color:var(--bad);color:#fff}
+.ctl.danger:hover{background:#c9382f;border-color:#c9382f;color:#fff}
+.ctl.danger svg{color:#fff}
+
+.accHead{display:flex;align-items:center;gap:12px;padding:2px 0 14px}
+.accHead .bigAv{width:52px;height:52px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);
+  display:grid;place-items:center;font-size:20px;font-weight:600;overflow:hidden;flex:0 0 52px;border:1px solid var(--line)}
+.accHead .bigAv img{width:100%;height:100%;object-fit:cover;display:block}
+.accHead .meta{min-width:0;flex:1}
+.accHead .meta .nm{font-size:15px;font-weight:650;color:var(--ink);display:flex;align-items:center;gap:7px}
+.accHead .meta .sub{font-size:11.5px;color:var(--mut);margin-top:3px;font-variant-numeric:tabular-nums;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rangeList{display:grid;gap:8px}
+.rangeOpt{display:flex;align-items:flex-start;gap:9px;border:1px solid var(--line-2);border-radius:10px;padding:9px 11px;
+  background:var(--panel);cursor:pointer;transition:border-color .13s,background .13s}
+.rangeOpt:hover{background:var(--panel-2)}
+.rangeOpt.on{border-color:var(--accent);background:var(--accent-soft)}
+.rangeOpt input{appearance:none;-webkit-appearance:none;width:14px;height:14px;flex:0 0 14px;margin-top:2px;
+  border-radius:50%;border:1px solid var(--line-2);background:var(--panel);position:relative;cursor:pointer}
+.rangeOpt input:checked{border-color:var(--accent);background:var(--accent)}
+.rangeOpt input:checked::after{content:"";position:absolute;inset:3px;border-radius:50%;background:#fff}
+.rangeOpt > span{display:block;min-width:0}
+.rangeOpt .rt{display:block;font-size:12.5px;font-weight:600;color:var(--ink)}
+.rangeOpt .rd{display:block;font-size:11px;color:var(--mut);margin-top:3px;line-height:1.6}
+.rangeOpt.on .rd{color:var(--ink-2)}
+.rangeOpt .rt em{font-style:normal;color:var(--ok);font-size:11px;margin-left:6px;font-weight:500}
+.accProg{font-size:11.5px;color:var(--accent-ink);margin-top:10px;min-height:16px}
+.syncLog{margin-top:10px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2);overflow:hidden}
+.syncLog summary{cursor:pointer;padding:8px 11px;font-size:12px;color:var(--ink-2);font-weight:500;list-style:none}
+.syncLog summary::-webkit-details-marker{display:none}
+.syncLog summary::before{content:"▸";margin-right:6px;color:var(--mut)}
+.syncLog[open] summary::before{content:"▾"}
+.syncLog .lines{max-height:168px;overflow:auto;padding:0 11px 10px;font-size:11.5px;line-height:1.75;
+  color:var(--mut);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.syncLog .lines div{white-space:pre-wrap;word-break:break-word}
+.syncLog .lines .err{color:var(--bad)}
+.syncLog .lines .ok{color:var(--ok)}
+.accFoot{display:flex;align-items:center;gap:8px;padding-top:14px;margin-top:14px;border-top:1px solid var(--line)}
+.accFoot .hint{flex:1;font-size:11px;color:var(--mut);line-height:1.6}
+
 /* 登录弹窗 */
 .qrWrap{display:grid;place-items:center;padding:6px 0 10px}
 .qrBox{width:228px;height:228px;border-radius:14px;border:1px solid var(--line-2);background:#fff;
@@ -299,11 +345,20 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
         </svg>
       </span>
       <span>MiNotes Offline</span>
-      <span class="ver">v1.13.0</span>
+      <span class="ver">v1.13.1</span>
     </div>
     <div class="spacer"></div>
     <div class="ctls">
-      <button class="ctl" id="btnSync" title="增量同步云端笔记">
+      <label class="scopeSel" id="scopeWrap" title="拉取范围：默认只取最新 10 条，防测试期风控">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+        <select id="syncScope">
+          <option value="latest10">测试 · 最新 10 条</option>
+          <option value="latest30">小批量 · 30 条</option>
+          <option value="folder">指定文件夹</option>
+          <option value="all">全量拉取</option>
+        </select>
+      </label>
+      <button class="ctl" id="btnSync" title="按当前范围增量同步云端笔记">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.7L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.7L20 16"/><path d="M20 20v-4h-4"/></svg>
         <span>同步</span>
       </button>
@@ -513,7 +568,7 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
         </div>
       </div>
       <div class="result" style="margin-top:4px">
-        <b>MiNotes Offline v1.13.0</b> · MIT License · 非官方开源工具<br>
+        <b>MiNotes Offline v1.13.1</b> · MIT License · 非官方开源工具<br>
         云端只读同步；私密笔记解密全部在本机完成。
       </div>
     </div>
@@ -526,6 +581,66 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
 </div>
 
 <!-- 导入 -->
+<!-- 账号与同步面板：已登录时点右上角胶囊进来，绝不再弹扫码页 -->
+<div class="overlay" id="mdAccount" hidden>
+  <div class="sheet">
+    <div class="sheetHead">
+      <h2>账号与同步</h2>
+      <button class="x" data-close="mdAccount" title="关闭">✕</button>
+    </div>
+    <div class="sheetBody">
+      <div class="accHead">
+        <div class="bigAv" id="accBigAv">M</div>
+        <div class="meta">
+          <div class="nm"><span id="accPanelName">未登录</span><span class="dot off" id="accDotBig"></span></div>
+          <div class="sub" id="accPanelId">—</div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>拉取范围</label>
+        <div class="rangeList" id="rangeList">
+          <label class="rangeOpt on" data-range="latest10">
+            <input type="radio" name="syncRange" value="latest10" checked>
+            <span><span class="rt">测试模式 · 仅最新 10 条<em>推荐先试</em></span>
+              <span class="rd">按修改时间倒序只取 10 条未同步/有更新的笔记，不翻全量清单，最不容易触发风控。</span></span>
+          </label>
+          <label class="rangeOpt" data-range="latest30">
+            <input type="radio" name="syncRange" value="latest30">
+            <span><span class="rt">小批量 · 最新 30 条</span>
+              <span class="rd">同上，条数放宽到 30 条，适合确认通道稳定后再多一点。</span></span>
+          </label>
+          <label class="rangeOpt" data-range="folder">
+            <input type="radio" name="syncRange" value="folder">
+            <span><span class="rt">指定文件夹拉取</span>
+              <span class="rd">只同步某个文件夹里的笔记，比如「模拟版图」或「web3」。</span></span>
+          </label>
+          <label class="rangeOpt" data-range="all">
+            <input type="radio" name="syncRange" value="all">
+            <span><span class="rt">全量拉取 · 全部笔记</span>
+              <span class="rd">正式使用时再选。按防风控随机延迟分批拉取全部历史笔记，耗时会比较久。</span></span>
+          </label>
+        </div>
+        <div class="input" id="accFolderWrap" style="margin-top:8px" hidden>
+          <select id="accFolder"></select>
+        </div>
+      </div>
+
+      <div class="accProg" id="accProg"></div>
+
+      <details class="syncLog" id="syncLogBox">
+        <summary>实时同步日志</summary>
+        <div class="lines" id="syncLogLines"><div>暂无日志</div></div>
+      </details>
+    </div>
+    <div class="sheetFoot accFoot">
+      <span class="hint" id="accHint">已入库的笔记不会被同步动作删除</span>
+      <button class="ctl" id="btnAccLogout">退出登录</button>
+      <button class="ctl accent" id="accSyncBtn">立即同步</button>
+    </div>
+  </div>
+</div>
+
 <div class="overlay" id="mdImport" hidden>
   <div class="sheet">
     <div class="sheetHead">
@@ -588,6 +703,10 @@ const state = {
   session: { loggedIn: false },
   settings: {},
   theme: "light",
+  syncScope: "latest10",
+  syncFolder: "",
+  logs: [],
+  progress: null,
   selection: { dir: "", mode: "merge", folders: new Set(), images: true, frontmatter: false },
   busy: { sync: false, qr: false, export: false, import: false },
 };
@@ -641,6 +760,12 @@ function setTheme(t, persist) {
 }
 
 /* ---------- 状态条 ---------- */
+function avatarHTML(src, name, cls) {
+  const letter = esc(String(name || "M").slice(0, 1).toUpperCase());
+  if (!src) return letter;
+  return `<img src="${esc(src)}" alt="" onerror="this.remove();this.parentNode.textContent='${letter}'">`;
+}
+
 function renderAccount() {
   const s = state.session || {};
   const dot = $("#accDot");
@@ -652,29 +777,112 @@ function renderAccount() {
   pill.classList.toggle("online", logged && !expired);
   pill.classList.toggle("expired", logged && expired);
   dot.className = "dot " + (expired ? "warn" : logged ? "on" : "off");
-  if (!logged) {
-    name.textContent = "未登录";
-    av.textContent = "M";
-  } else if (expired) {
-    name.textContent = "登录已过期";
-    av.textContent = (s.nickname || "M").slice(0, 1).toUpperCase();
-  } else {
-    name.textContent = s.nickname || ("用户 " + String(s.userId || "").slice(-4));
-    av.textContent = (s.nickname || "M").slice(0, 1).toUpperCase();
-  }
-  if (logged && s.avatar) {
-    av.innerHTML = `<img src="${esc(s.avatar)}" alt="">`;
-  }
-  $("#btnAccount").title = expired ? "点击重新登录" : logged ? `已登录 · 上次同步 ${fmtFull(s.lastSyncAt)}` : "点击登录";
+  let label = "未登录";
+  if (logged) label = expired ? "登录已过期" : (s.nickname || ("用户 " + String(s.userId || "").slice(-4)));
+  name.textContent = label;
+  av.innerHTML = logged ? avatarHTML(s.avatar, s.nickname || "M") : "M";
+  pill.title = expired ? "登录已过期，点击重新登录"
+    : logged ? `已登录 ${s.nickname || ""} · 点击打开账号与同步面板` : "点击登录";
   $("#loginHint").textContent = expired && s.lastError ? s.lastError : "凭据以 AES-256-GCM 加密存在本机";
+  if (!$("#mdAccount").hidden) renderAccountPanel();
 }
 
+const SCOPE_LABEL = {
+  latest10: "测试 · 最新 10 条",
+  latest30: "小批量 · 30 条",
+  folder: "指定文件夹",
+  all: "全量拉取",
+};
+
+function scopeLabel(v) { return SCOPE_LABEL[v] || SCOPE_LABEL.latest10; }
+
+// 同步按钮在同步中变成「停止同步」，点它调 CancelSync
 function setSyncBusy(on) {
   state.busy.sync = on;
   const b = $("#btnSync");
-  b.disabled = on;
+  b.classList.toggle("danger", on);
   b.querySelector("svg").classList.toggle("spin", on);
-  b.querySelector("span").textContent = on ? "同步中" : "同步";
+  b.querySelector("span").textContent = on ? "停止同步" : "同步";
+  b.title = on ? "点击立即中断同步，已入库的笔记保留" : "按当前范围增量同步云端笔记";
+  const m = $("#accSyncBtn");
+  if (m) {
+    m.textContent = on ? "停止同步" : "立即同步";
+    m.classList.toggle("danger", on);
+    m.classList.toggle("accent", !on);
+  }
+  if (!on) {
+    state.progress = null;
+    const p = $("#accProg");
+    if (p) p.textContent = "";
+  }
+}
+
+/* ---------- 账号与同步面板 ---------- */
+function openAccount() {
+  const s = state.session || {};
+  if (!s.loggedIn) { openLogin(); return; }
+  renderAccountPanel();
+  openModal("mdAccount");
+}
+
+function renderAccountPanel() {
+  const s = state.session || {};
+  $("#accBigAv").innerHTML = avatarHTML(s.avatar, s.nickname || "M");
+  $("#accPanelName").textContent = s.nickname || ("用户 " + String(s.userId || "").slice(-4));
+  const mode = s.loginMode === "qr" ? "扫码登录" : s.loginMode === "web" ? "网页登录" : "";
+  $("#accPanelId").textContent = "ID " + (s.userId || "—") + (mode ? " · " + mode : "")
+    + (s.expired ? " · 已过期" : "");
+  $("#accDotBig").className = "dot " + (s.expired ? "warn" : "on");
+  $("#accHint").textContent = s.expired ? "登录已过期，请重新登录后再同步" : "已入库的笔记不会被同步动作删除";
+  renderRangeOptions();
+  renderSyncLog();
+  setSyncBusy(state.busy.sync);
+}
+
+function renderRangeOptions() {
+  const cur = state.syncScope || "latest10";
+  $$("#rangeList .rangeOpt").forEach((el) => {
+    const on = el.dataset.range === cur;
+    el.classList.toggle("on", on);
+    const input = el.querySelector("input");
+    if (input) input.checked = on;
+  });
+  const wrap = $("#accFolderWrap");
+  wrap.hidden = cur !== "folder";
+  if (cur === "folder") {
+    const folders = (state.folders || []).filter((f) => f.id !== "all" && f.kind !== "private");
+    const sel = $("#accFolder");
+    const prev = state.syncFolder;
+    if (!folders.length) {
+      sel.innerHTML = '<option value="">还没有文件夹，先小批量同步一次</option>';
+    } else {
+      sel.innerHTML = folders.map((f) =>
+        `<option value="${esc(f.id)}" ${f.id === prev ? "selected" : ""}>${esc(f.name)} · ${f.count ?? 0}</option>`).join("");
+      if (!folders.some((f) => f.id === prev)) state.syncFolder = folders[0].id;
+    }
+  }
+  const sel = $("#syncScope");
+  if (sel && sel.value !== cur) sel.value = cur;
+}
+
+function pushLog(level, message) {
+  const at = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const stamp = `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`;
+  state.logs.push({ level, message, stamp });
+  if (state.logs.length > 200) state.logs.splice(0, state.logs.length - 200);
+  renderSyncLog();
+}
+
+function renderSyncLog() {
+  const box = $("#syncLogLines");
+  if (!box) return;
+  if (!state.logs.length) { box.innerHTML = "<div>暂无日志</div>"; return; }
+  box.innerHTML = state.logs.map((l) => {
+    const cls = l.level === "error" || l.level === "err" ? "err" : l.level === "ok" ? "ok" : "";
+    return `<div class="${cls}">${esc(l.stamp)} ${esc(l.message)}</div>`;
+  }).join("");
+  box.scrollTop = box.scrollHeight;
 }
 
 /* ---------- 左栏 ---------- */
@@ -744,6 +952,97 @@ async function loadNotes() {
   } catch (e) {
     toast("读取笔记失败：" + e, "err");
   }
+}
+
+/* ---------- 同步：范围、停止、流式刷新 ---------- */
+let syncFlushTimer = 0;
+
+// 每条笔记入库后最多每 280ms 刷一次，边同步边看到列表长出来，又不至于闪屏
+function scheduleFlush() {
+  if (syncFlushTimer) return;
+  syncFlushTimer = setTimeout(() => { syncFlushTimer = 0; flushRealtime(); }, 280);
+}
+
+async function flushRealtime() {
+  const api = App();
+  if (!api) return;
+  try {
+    applyBootstrap(await api.Bootstrap());
+    await loadNotes();
+  } catch (e) { /* 流式刷新失败不影响同步本身 */ }
+}
+
+function onNoteSynced(d) {
+  if (!d) return;
+  state.progress = d;
+  const p = $("#accProg");
+  if (p) {
+    p.textContent = `已同步 ${d.done}/${d.total} · 新增 ${d.added} · 更新 ${d.updated}` +
+      (d.failed ? ` · 失败 ${d.failed}` : "");
+  }
+  if (state.boot && state.boot.stats) {
+    state.boot.stats.notes = d.notes;
+    state.boot.stats.images = d.images;
+  }
+  if (Array.isArray(d.folders)) {
+    const map = new Map(d.folders.map((f) => [f.id, f.count]));
+    const apply = (list) => (list || []).map((f) => map.has(f.id) ? Object.assign({}, f, { count: map.get(f.id) }) : f);
+    state.folders = apply(state.folders);
+    if (state.boot) state.boot.folders = apply(state.boot.folders);
+  }
+  $("#statNotes").textContent = (d.notes || 0).toLocaleString();
+  $("#statImages").textContent = (d.images || 0).toLocaleString();
+  $("#statSync").textContent = `同步 ${d.done}/${d.total}`;
+  renderFolders();
+  scheduleFlush();
+}
+
+async function startSync() {
+  const api = App();
+  if (!api) return;
+  if (state.busy.sync) return;
+  if (!state.session.loggedIn) { openLogin(); return; }
+  if (state.syncScope === "folder" && !state.syncFolder) {
+    toast("先选一个要拉取的文件夹", "warn");
+    openAccount();
+    return;
+  }
+  setSyncBusy(true);
+  pushLog("info", `开始同步 · ${scopeLabel(state.syncScope)}`);
+  try {
+    const stats = await api.SyncNow({ range: state.syncScope, folderId: state.syncFolder || "" });
+    if (stats && stats.canceled) {
+      pushLog("warn", "同步已停止：" + (stats.message || ""));
+      toast("已停止同步，已入库的笔记保留", "warn");
+    } else {
+      pushLog("ok", (stats && stats.message) || "同步完成");
+      toast((stats && stats.message) || "同步完成", "ok");
+    }
+    await refreshAll();
+  } catch (e) {
+    pushLog("error", "同步失败：" + e);
+    toast("同步失败：" + e, "err");
+  } finally {
+    setSyncBusy(false);
+    renderAccountPanel();
+  }
+}
+
+async function stopSync() {
+  const api = App();
+  if (!api) return;
+  try {
+    const stopped = await api.CancelSync();
+    if (stopped) {
+      pushLog("warn", "已请求停止，正在中断后续请求…");
+      toast("正在停止同步…", "warn");
+    }
+  } catch (e) { toast(String(e), "err"); }
+}
+
+function syncToggle() {
+  if (state.busy.sync) stopSync();
+  else startSync();
 }
 
 /* ---------- 阅读器 ---------- */
@@ -1127,9 +1426,21 @@ function applyBootstrap(boot) {
   state.folders = boot.folders || [];
   state.settings = boot.settings || {};
   state.session = boot.session || { loggedIn: false };
+  if (state.settings.syncRange) state.syncScope = state.settings.syncRange;
+  state.syncFolder = state.settings.syncFolder || state.syncFolder || "";
   renderFolders();
   renderAccount();
   renderStats();
+}
+
+// refreshAccount 让后端补一次真实昵称与头像（force 时会把头像下载到本机）
+async function refreshAccount(force) {
+  const api = App();
+  if (!api) return;
+  try {
+    state.session = force ? await api.RefreshAccount() : await api.Account();
+    renderAccount();
+  } catch (e) { /* 资料接口失败不影响登录态 */ }
 }
 
 function renderStats() {
@@ -1142,29 +1453,16 @@ function renderStats() {
 /* ---------- 事件 ---------- */
 function bindEvents() {
   $("#btnTheme").onclick = () => setTheme(state.theme === "dark" ? "light" : "dark", true);
-  $("#btnSync").onclick = async () => {
-    const api = App();
-    if (!api) return;
-    if (!state.session.loggedIn) { openLogin(); return; }
-    if (state.busy.sync) return;
-    setSyncBusy(true);
-    try {
-      const stats = await api.SyncNow();
-      toast(stats.message || "同步完成", "ok");
-      await refreshAll();
-    } catch (e) {
-      toast("同步失败：" + e, "err");
-    } finally {
-      setSyncBusy(false);
-    }
+  $("#btnSync").onclick = syncToggle;
+  $("#syncScope").onchange = (e) => {
+    state.syncScope = e.target.value;
+    if (state.syncScope === "folder") renderRangeOptions();
+    saveSettings({ syncRange: state.syncScope });
+    if (state.syncScope === "all") toast("全量拉取会分批慢慢抓，注意别频繁点", "warn");
   };
   $("#btnExport").onclick = openExport;
   $("#btnSettings").onclick = openSettings;
-  $("#btnAccount").onclick = () => {
-    const s = state.session;
-    if (!s.loggedIn || s.expired) openLogin();
-    else openModal("mdSettings");
-  };
+  $("#btnAccount").onclick = openAccount;
   $("#btnImport").onclick = () => openModal("mdImport");
 
   $("#q").addEventListener("input", debounce((e) => {
@@ -1214,16 +1512,34 @@ function bindEvents() {
     } catch (e) { toast("重载失败：" + e, "err"); }
   };
   $("#btnRelogin").onclick = () => { closeModal("mdSettings"); openLogin(); };
-  $("#btnLogout").onclick = async () => {
-    if (!confirm("退出登录后本地笔记仍保留，确认退出？")) return;
-    try {
-      await App().Logout();
-      state.session = { loggedIn: false };
-      renderAccount();
-      toast("已退出登录", "ok");
-      closeModal("mdSettings");
-    } catch (e) { toast(String(e), "err"); }
+  $("#btnLogout").onclick = doLogout;
+
+  // 账号面板：范围单选、文件夹、同步/停止、退出登录
+  $$("#rangeList .rangeOpt").forEach((el) => el.onclick = (e) => {
+    e.preventDefault();
+    state.syncScope = el.dataset.range;
+    renderRangeOptions();
+    saveSettings({ syncRange: state.syncScope });
+    if (state.syncScope === "all") toast("全量拉取会分批慢慢抓，注意别频繁点", "warn");
+  });
+  $("#accFolder").onchange = (e) => {
+    state.syncFolder = e.target.value;
+    saveSettings({ syncFolder: state.syncFolder });
   };
+  $("#accSyncBtn").onclick = syncToggle;
+  $("#btnAccLogout").onclick = doLogout;
+}
+
+async function doLogout() {
+  if (!confirm("退出登录后本地笔记仍保留，确认退出？")) return;
+  try {
+    await App().Logout();
+    state.session = { loggedIn: false };
+    renderAccount();
+    toast("已退出登录", "ok");
+    closeModal("mdAccount");
+    closeModal("mdSettings");
+  } catch (e) { toast(String(e), "err"); }
 }
 
 function debounce(fn, ms) {
@@ -1241,17 +1557,20 @@ function bindBackendEvents() {
   const rt = window.runtime;
   if (!rt || !rt.EventsOn) return;
   rt.EventsOn("auth:ok", (d) => {
-    state.session = d.session;
+    state.session = d.session || state.session;
     renderAccount();
-    setLoginMsg("登录成功，正在同步…", "ok");
-    setTimeout(() => closeModal("mdLogin"), 700);
-    toast("登录成功", "ok");
+    setLoginMsg("登录成功", "ok");
+    toast("登录成功，点「同步」按范围拉取", "ok");
+    setTimeout(() => closeModal("mdLogin"), 600);
+    // 登录后补真实昵称与头像，并把头像缓存到本机
+    refreshAccount(true);
   });
   rt.EventsOn("weblogin:ok", (d) => {
-    state.session = d.session;
+    state.session = d.session || state.session;
     renderAccount();
     closeModal("mdLogin");
     toast("网页登录成功，已接管登录状态", "ok");
+    refreshAccount(true);
   });
   rt.EventsOn("weblogin:fail", (d) => {
     const m = $("#webMsg");
@@ -1273,18 +1592,37 @@ function bindBackendEvents() {
     setLoginMsg((d.title || "登录失败") + "：" + (d.message || ""), "err");
     toast((d.title || "登录失败") + "：" + (d.message || ""), "err");
   });
-  rt.EventsOn("sync:start", () => setSyncBusy(true));
+  rt.EventsOn("sync:start", (d) => {
+    setSyncBusy(true);
+    pushLog("info", "同步开始" + (d && d.range ? " · " + scopeLabel(d.range) : ""));
+  });
   rt.EventsOn("sync:progress", (d) => {
+    if (d.phase === "index") $("#statSync").textContent = "读取清单…";
     if (d.phase === "notes" && d.total) {
       $("#statSync").textContent = `同步 ${d.done}/${d.total}`;
+      const p = $("#accProg");
+      if (p) p.textContent = `正在抓取 ${d.done}/${d.total}${d.note ? " · " + d.note : ""}`;
     }
+  });
+  rt.EventsOn("sync:note_synced", onNoteSynced);
+  rt.EventsOn("sync:log", (d) => {
+    if (!d) return;
+    const lv = d.level === "error" ? "error" : d.level === "warning" || d.level === "warn" ? "warn" : "info";
+    pushLog(lv, d.message || "");
   });
   rt.EventsOn("sync:done", async (d) => {
     setSyncBusy(false);
+    if (d && d.message) {
+      pushLog(d.canceled ? "warn" : "ok", d.message);
+    }
     await refreshAll();
-    if (!d || !d.message) toast("同步完成", "ok");
+    if (d && d.canceled) toast("同步已停止", "warn");
   });
-  rt.EventsOn("sync:error", (d) => { setSyncBusy(false); toast("同步失败：" + (d.message || ""), "err"); });
+  rt.EventsOn("sync:error", (d) => {
+    setSyncBusy(false);
+    pushLog("error", "同步失败：" + ((d && d.message) || ""));
+    toast("同步失败：" + ((d && d.message) || ""), "err");
+  });
   rt.EventsOn("folders:refresh", (list) => { state.folders = list; renderFolders(); });
   rt.EventsOn("notes:refresh", () => loadNotes());
   rt.EventsOn("toast", (d) => toast(d.text || "", d.kind || ""));
@@ -1306,15 +1644,20 @@ async function boot() {
     state.folders = b.folders;
     state.settings = b.settings || {};
     state.session = b.session || { loggedIn: false };
+    state.syncScope = state.settings.syncRange || "latest10";
+    state.syncFolder = state.settings.syncFolder || "";
+    const sel = $("#syncScope");
+    if (sel) sel.value = state.syncScope;
     setTheme(b.settings && b.settings.theme === "dark" ? "dark" : "light", false);
     renderFolders();
     renderAccount();
     renderStats();
     await loadNotes();
+    if (state.session.loggedIn && !state.session.nickname) refreshAccount(true);
     if (b.stats && b.stats.notes === 0) {
       // 空库时直接提示下一步，不摆一个死界面
       $("#readEmpty").querySelector("h3").textContent = "本地还没有笔记";
-      $("#readEmpty").querySelector("p").innerHTML = "点右上角「同步」扫码登录后拉取云端笔记，或在左栏「导入」选本地 note.db。";
+      $("#readEmpty").querySelector("p").innerHTML = "点右上角「同步」按范围拉取云端笔记（默认只取最新 10 条），或在左栏「导入」选本地 note.db。";
     }
   } catch (e) {
     toast("读取本地数据失败：" + e, "err");

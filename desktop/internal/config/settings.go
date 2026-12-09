@@ -21,6 +21,9 @@ type Settings struct {
 	CustomDataDir  string `json:"customDataDir"`
 	LastExportMode string `json:"lastExportMode"`
 	LastExportAt   int64  `json:"lastExportAt"`
+	// 同步拉取范围：latest10 / latest30 / folder / all。默认只拉最新 10 条，防测试期风控。
+	SyncRange  string `json:"syncRange"`
+	SyncFolder string `json:"syncFolder"`
 }
 
 // Defaults 返回出厂设置。
@@ -33,6 +36,7 @@ func Defaults() Settings {
 		Theme:          "light",
 		TitleStyle:     "placeholder",
 		LastExportMode: "merge",
+		SyncRange:      "latest10",
 	}
 }
 
@@ -64,6 +68,11 @@ func (s *Settings) Normalize() {
 	case "merge", "single", "zip":
 	default:
 		s.LastExportMode = "merge"
+	}
+	switch s.SyncRange {
+	case "latest10", "latest30", "folder", "all":
+	default:
+		s.SyncRange = "latest10"
 	}
 }
 

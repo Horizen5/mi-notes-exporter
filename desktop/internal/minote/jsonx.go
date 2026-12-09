@@ -77,6 +77,40 @@ func Str(v any) string {
 	}
 }
 
+// IDStr 专门用于 id / folderId 这类标识字段。
+// 小米同一份清单里 id 有时是数字、有时是字符串，folderId 偶尔还会是 101.0，
+// 统一成不带小数点的十进制字符串，避免 "101.0" 与 "101" 被当成两个文件夹。
+func IDStr(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(x)
+	case json.Number:
+		s := x.String()
+		if strings.ContainsAny(s, "eE") {
+			// 科学计数法必须还原，否则 id 会变成 1.23e+09
+			if f, err := x.Float64(); err == nil {
+				return strconv.FormatFloat(f, 'f', -1, 64)
+			}
+		}
+		return s
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case float32:
+		return strconv.FormatFloat(float64(x), 'f', -1, 32)
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return fmt.Sprint(x)
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	default:
+		return strings.TrimSpace(fmt.Sprint(x))
+	}
+}
+
 // Int 转 int64，解析失败返回 0。
 func Int(v any) int64 {
 	switch x := v.(type) {

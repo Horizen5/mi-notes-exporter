@@ -19,7 +19,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const appVersion = "1.13.0"
+const appVersion = "1.13.1"
 
 // App 是绑定给前端的主对象。所有导出方法都会变成 window.go.main.App.*。
 type App struct {
@@ -36,10 +36,11 @@ type App struct {
 	engine *minote.Engine
 	web    *weblogin.Login
 
-	syncMu  sync.Mutex
-	syncing bool
-	webStop context.CancelFunc
-	boot    sync.Once
+	syncMu   sync.Mutex
+	syncing  bool
+	syncStop context.CancelFunc
+	webStop  context.CancelFunc
+	boot     sync.Once
 }
 
 // NewApp 同步打开本地库：Wails 的 OnStartup 与前端首个请求存在竞争，
@@ -151,8 +152,11 @@ func (a *App) doBootCheck() {
 		if _, e := a.store.MarkAlive(); e == nil {
 			applyCookies(a.client, a.store.Get())
 		}
+		a.refreshProfile(ctx)
 		a.emitSession("auth:alive")
-		go a.syncSilently()
+		a.emit("toast", map[string]any{
+			"kind": "ok", "text": "登录状态有效。要拉云端笔记时点「同步」，默认只取最新 10 条。",
+		})
 	case expired:
 		a.store.MarkExpired("登录已过期（" + shortErr(err) + "）")
 		a.emitSession("auth:expired")
@@ -163,6 +167,84 @@ func (a *App) doBootCheck() {
 		})
 		a.emitSession("auth:alive")
 	}
+}
+
+// refreshProfile 补真实昵称与头像，并把头像缓存到本机。失败不影响登录态。
+func (a *App) refreshProfile(ctx context.Context) {
+	nick, avatar, uid, err := a.auth.RefreshProfile(ctx)
+	if err != nil {
+		return
+	}
+	if nick == "" && avatar == "" && uid == "" {
+		return
+	}
+	_, _ = a.store.Patch(func(s *config.Session) {
+		if nick != "" {
+			s.Nickname = nick
+		}
+		if avatar != "" {
+			s.Avatar = avatar
+		}
+		if s.UserID == "" && uid != "" {
+			s.UserID = uid
+		}
+	})
+	if avatar != "" {
+		a.cacheAvatar(avatar)
+	}
+}
+
+// cacheAvatar 下载头像到 config\user_avatar.jpg，断网时前端仍能显示。
+func (a *App) cacheAvatar(url string) {
+	ctx, cancel := context.WithTimeout(a.baseCtx(), 15*time.Second)
+	defer cancel()
+	resp, err := a.client.Request(ctx, "GET", url, nil, map[string]string{
+		"Referer": "https://i.mi.com/",
+		"Accept":  "image/avif,image/webp,image/png,image/*,*/*;q=0.8",
+	})
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil || len(data) < 256 {
+		return
+	}
+	_ = os.MkdirAll(a.layout.ConfigDir(), 0o755)
+	_ = os.WriteFile(a.layout.AvatarPath(), data, 0o644)
+}
+
+// avatarSrc 优先用本机缓存头像，其次退回远端 URL。
+func (a *App) avatarSrc(remote string) string {
+	if st, err := os.Stat(a.layout.AvatarPath()); err == nil && st.Size() > 0 {
+		return "/avatar?v=" + fmt.Sprint(st.ModTime().Unix())
+	}
+	// 复用另一款离线工具留下的同款头像
+	if legacy := pathx.LegacyAvatarPath(); legacy != "" {
+		if st, err := os.Stat(legacy); err == nil && st.Size() > 0 {
+			if data, err := os.ReadFile(legacy); err == nil {
+				_ = os.MkdirAll(a.layout.ConfigDir(), 0o755)
+				if os.WriteFile(a.layout.AvatarPath(), data, 0o644) == nil {
+					return "/avatar?v=" + fmt.Sprint(st.ModTime().Unix())
+				}
+			}
+		}
+	}
+	return remote
+}
+
+// AvatarFile 给 /avatar 路由用。
+func (a *App) AvatarFile() string { return a.layout.AvatarPath() }
+
+// publicSession 是带本机头像地址的对外会话。
+func (a *App) publicSession() minote.PublicSession {
+	sess := a.store.Get()
+	pub := minote.Public(sess)
+	pub.Avatar = a.avatarSrc(sess.Avatar)
+	return pub
 }
 
 func shortErr(err error) string {
@@ -186,11 +268,20 @@ func shortErr(err error) string {
 }
 
 func (a *App) emitSession(event string) {
-	a.emit(event, map[string]any{"session": minote.Public(a.store.Get())})
+	a.emit(event, map[string]any{"session": a.publicSession()})
+}
+
+// baseCtx 保证后台任务永远有一个可用 ctx。
+func (a *App) baseCtx() context.Context {
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
 }
 
 func (a *App) syncSilently() {
-	if _, err := a.SyncNow(); err != nil {
+	opt := minote.SyncOptions{Range: minote.RangeLatest10}
+	if _, err := a.SyncNow(opt); err != nil {
 		a.emit("sync:error", map[string]any{"message": err.Error()})
 	}
 }
@@ -223,7 +314,7 @@ func (a *App) Bootstrap() Bootstrap {
 	return Bootstrap{
 		Version:  appVersion,
 		Stats:    stats,
-		Session:  minote.Public(a.store.Get()),
+		Session:  a.publicSession(),
 		Settings: a.settings,
 		Folders:  a.folderViews(),
 		DataDir:  a.layout.Root,
@@ -231,6 +322,9 @@ func (a *App) Bootstrap() Bootstrap {
 		ADB:      minote.FindADB() != "",
 	}
 }
+
+// Account 单独返回账号视图（前端在登录事件后刷新胶囊时用）。
+func (a *App) Account() minote.PublicSession { return a.publicSession() }
 
 func (a *App) folderViews() []FolderView {
 	stats := a.db.Stats()
@@ -321,8 +415,18 @@ func (a *App) CopyMarkdown(id string) (string, error) {
 
 // ---------- 同步 ----------
 
-// SyncNow 单实例增量同步。
-func (a *App) SyncNow() (minote.SyncStats, error) {
+// SyncNow 单实例、可中断的增量同步。opt 决定拉取范围。
+func (a *App) SyncNow(opt minote.SyncOptions) (minote.SyncStats, error) {
+	if opt.Range == "" {
+		opt.Range = a.settings.SyncRange
+		if opt.Range == "" {
+			opt.Range = minote.RangeLatest10
+		}
+	}
+	if opt.Range == minote.RangeFolder && opt.FolderID == "" {
+		opt.FolderID = a.settings.SyncFolder
+	}
+
 	a.syncMu.Lock()
 	if a.syncing {
 		a.syncMu.Unlock()
@@ -333,23 +437,31 @@ func (a *App) SyncNow() (minote.SyncStats, error) {
 		a.syncMu.Unlock()
 		return minote.SyncStats{}, errors.New("尚未登录")
 	}
+	ctx, cancel := context.WithCancel(a.baseCtx())
 	a.syncing = true
+	a.syncStop = cancel
 	a.syncMu.Unlock()
+
 	defer func() {
+		cancel()
 		a.syncMu.Lock()
 		a.syncing = false
+		a.syncStop = nil
 		a.syncMu.Unlock()
 	}()
 
 	a.engine.Concurrency = a.settings.Concurrency
 	a.engine.ThrottleMs = a.settings.ThrottleMs
-	a.emit("sync:start", map[string]any{"at": time.Now().Unix()})
+	a.emit("sync:start", map[string]any{"at": time.Now().Unix(), "range": opt.Range})
 
-	ctx := a.ctx
-	if ctx == nil {
-		ctx = context.Background()
+	// 记住这次选的范围，下次打开还是它
+	if opt.Range != a.settings.SyncRange || opt.FolderID != a.settings.SyncFolder {
+		a.settings.SyncRange = opt.Range
+		a.settings.SyncFolder = opt.FolderID
+		_ = config.SaveSettings(a.layout.AppSettings(), a.settings)
 	}
-	stats, err := a.engine.Run(ctx)
+
+	stats, err := a.engine.RunWith(ctx, opt)
 	if err != nil {
 		if minote.IsAuthExpired(err) {
 			a.store.MarkExpired("同步时返回 " + shortErr(err))
@@ -357,10 +469,24 @@ func (a *App) SyncNow() (minote.SyncStats, error) {
 		}
 		return stats, err
 	}
-	a.store.Patch(func(s *config.Session) { s.LastSyncAt = time.Now().Unix() })
+	if !stats.Canceled {
+		a.store.Patch(func(s *config.Session) { s.LastSyncAt = time.Now().Unix() })
+	}
 	a.emit("sync:done", stats)
 	a.emit("folders:refresh", a.folderViews())
+	a.emit("notes:refresh", nil)
 	return stats, nil
+}
+
+// CancelSync 立即中断同步：后续网络请求按 ctx 取消，已入库的笔记保留。
+func (a *App) CancelSync() bool {
+	a.syncMu.Lock()
+	defer a.syncMu.Unlock()
+	if a.syncStop == nil {
+		return false
+	}
+	a.syncStop()
+	return true
 }
 
 // VerifyNow 手动验票。
@@ -371,17 +497,18 @@ func (a *App) VerifyNow() (minote.PublicSession, error) {
 	if expired {
 		a.store.MarkExpired("手动验票返回 " + shortErr(err))
 		a.emitSession("auth:expired")
-		return minote.Public(a.store.Get()), err
+		return a.publicSession(), err
 	}
 	if ok {
 		a.store.MarkAlive()
+		a.refreshProfile(ctx)
 		a.emitSession("auth:alive")
-		return minote.Public(a.store.Get()), nil
+		return a.publicSession(), nil
 	}
 	if err != nil {
-		return minote.Public(a.store.Get()), err
+		return a.publicSession(), err
 	}
-	return minote.Public(a.store.Get()), errors.New("尚未登录")
+	return a.publicSession(), errors.New("尚未登录")
 }
 
 // ---------- 登录 ----------
@@ -414,10 +541,20 @@ func (a *App) LoginWebStart() error {
 			a.emit("weblogin:fail", map[string]any{"message": err.Error()})
 			return
 		}
-		a.emit("weblogin:ok", map[string]any{"session": minote.Public(sess)})
-		go a.syncSilently()
+		if sess.Avatar != "" {
+			a.cacheAvatar(sess.Avatar)
+		}
+		a.emit("weblogin:ok", map[string]any{"session": a.publicSession()})
 	}()
 	return nil
+}
+
+// RefreshAccount 主动刷新一次昵称与头像（登录成功后前端调它把胶囊换成真头像）。
+func (a *App) RefreshAccount() minote.PublicSession {
+	ctx, cancel := context.WithTimeout(a.baseCtx(), 15*time.Second)
+	defer cancel()
+	a.refreshProfile(ctx)
+	return a.publicSession()
 }
 
 // LoginWebStop 取消登录窗口。

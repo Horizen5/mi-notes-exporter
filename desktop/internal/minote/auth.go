@@ -499,29 +499,35 @@ func SignNonce(ssecurity, nonce string) string {
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
-// fillProfile 尽力补昵称与头像，失败不影响登录。
-func (a *Auth) fillProfile(ctx context.Context, sess *config.Session) {
+// RefreshProfile 单独拉一次个人资料，供登录成功与启动验票后补昵称头像。
+func (a *Auth) RefreshProfile(ctx context.Context) (nickname, avatar, userID string, err error) {
 	obj, _, err := a.Client.GetJSON(ctx, a.Client.baseIMi+PathProfile, map[string]string{
 		"Referer": "https://i.mi.com/note/h5#/",
 	})
 	if err != nil {
-		return
+		return "", "", "", err
 	}
 	p := payload(obj)
-	if v := Str(p["nickname"]); v != "" {
-		sess.Nickname = v
-	} else if v := Str(p["userName"]); v != "" {
-		sess.Nickname = v
+	nickname = firstNonEmpty(Str(p["nickname"]), Str(p["userName"]), Str(p["miliaoNick"]))
+	avatar = firstNonEmpty(Str(p["icon"]), Str(p["avatarUrl"]), Str(p["avatar"]))
+	userID = Str(p["userId"])
+	return nickname, avatar, userID, nil
+}
+
+// fillProfile 尽力补昵称与头像，失败不影响登录。
+func (a *Auth) fillProfile(ctx context.Context, sess *config.Session) {
+	nick, avatar, uid, err := a.RefreshProfile(ctx)
+	if err != nil {
+		return
 	}
-	if v := Str(p["icon"]); v != "" {
-		sess.Avatar = v
-	} else if v := Str(p["avatarUrl"]); v != "" {
-		sess.Avatar = v
+	if nick != "" {
+		sess.Nickname = nick
 	}
-	if sess.UserID == "" {
-		if v := Str(p["userId"]); v != "" {
-			sess.UserID = v
-		}
+	if avatar != "" {
+		sess.Avatar = avatar
+	}
+	if sess.UserID == "" && uid != "" {
+		sess.UserID = uid
 	}
 }
 

@@ -32,10 +32,10 @@
   };
 
   const bootstrap = () => ({
-    version: "0.1.0",
+    version: "1.13.1",
     stats: { notes: 128, private: 6, folders: 4, images: 87, lastSync: Math.floor((now - 7200e3) / 1000), dbBytes: 2457600, localOnly: 6 },
     session: { loggedIn: true, userId: "6238419201", nickname: "林一", avatar: "", expired: false, lastError: "", lastSyncAt: Math.floor((now - 7200e3) / 1000), loginMode: "qr" },
-    settings: { exportDir: "D:\\Obsidian\\inbox", concurrency: 4, throttleMs: 120, imageFolder: "images", theme: "light", titleStyle: "placeholder", customDataDir: "", lastExportMode: "merge", lastExportAt: 0 },
+    settings: { exportDir: "D:\\Obsidian\\inbox", concurrency: 4, throttleMs: 120, imageFolder: "images", theme: "light", titleStyle: "placeholder", customDataDir: "", lastExportMode: "merge", lastExportAt: 0, syncRange: "latest10", syncFolder: "" },
     folders: folders,
     dataDir: "C:\\Users\\Administrator\\AppData\\Local\\MiNotesOffline",
     dbPath: "C:\\Users\\Administrator\\AppData\\Local\\MiNotesOffline\\data\\notes.db",
@@ -60,7 +60,10 @@
       };
     },
     CopyMarkdown: async (id) => "## " + id,
-    SyncNow: async () => ({ message: "同步完成：新增 2，更新 1，跳过 125，图片 4 张" }),
+    SyncNow: async (opt) => ({ range: (opt && opt.range) || "latest10", message: "同步完成：新增 2，更新 1，跳过 7，图片 4 张" }),
+    CancelSync: async () => true,
+    Account: async () => bootstrap().session,
+    RefreshAccount: async () => bootstrap().session,
     VerifyNow: async () => bootstrap().session,
     LoginQRStart: async () => ({ image: "", imageOk: false, login: "", seq: 1, hint: "演示模式" }),
     LoginQRStop: async () => {},
@@ -87,6 +90,12 @@
   // 截图辅助：?note=1 自动打开第一条，?modal=export|login|settings|import，?theme=dark
   document.addEventListener("DOMContentLoaded", function () {
     const p = new URLSearchParams(location.search);
+    // 无头截屏时动画常常停在半帧，注入一段关掉过渡的样式，截出来才是最终态
+    if (p.get("anim") === "0") {
+      const st = document.createElement("style");
+      st.textContent = "*{animation:none!important;transition:none!important}";
+      document.head.appendChild(st);
+    }
     setTimeout(function () {
       if (p.get("theme") === "dark" && window.setTheme) window.setTheme("dark", false);
       if (p.get("note") === "1") {
@@ -96,6 +105,8 @@
       const modal = p.get("modal");
       if (modal === "export" && window.openExport) window.openExport();
       if (modal === "login" && window.openLogin) window.openLogin();
+      if (modal === "account" && window.openAccount) window.openAccount();
+      if (p.get("syncing") === "1" && window.setSyncBusy) window.setSyncBusy(true);
       if (modal === "settings" && window.openSettings) window.openSettings();
       if (modal === "import" && window.openModal) window.openModal("mdImport");
     }, 700);

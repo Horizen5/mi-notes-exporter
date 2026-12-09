@@ -135,13 +135,26 @@ func (d *DB) UpsertFolder(f Folder) error {
 
 // UpsertNote 写入或更新一条笔记。
 func (d *DB) UpsertNote(n Note) error {
+	return d.UpsertNoteTx(n, nil)
+}
+
+// UpsertNoteTx 在一个事务里写笔记与它的图片记录。
+// 同步引擎每抓完一条就调一次，错一条不影响已入库的其它笔记。
+// 写库失败必须带上具体 SQL 上下文，方便在同步日志里定位。
+func (d *DB) UpsertNoteTx(n Note, imgs []Image) error {
 	if n.FetchedAt == 0 {
 		n.FetchedAt = time.Now().Unix()
 	}
 	if n.Source == "" {
 		n.Source = "cloud"
 	}
-	_, err := d.sql.Exec(`insert into notes(
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return fmt.Errorf("开启事务失败（id=%s）: %w", n.ID, err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`insert into notes(
 		id,folder_id,title,snippet,content,plain,created_at,modified_at,private,decrypted,image_count,color,source,fetched_at)
 		values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		on conflict(id) do update set
@@ -151,8 +164,21 @@ func (d *DB) UpsertNote(n Note) error {
 			image_count=excluded.image_count, color=excluded.color, source=excluded.source,
 			fetched_at=excluded.fetched_at`,
 		n.ID, n.FolderID, n.Title, n.Snippet, n.Content, n.Plain, n.CreatedAt, n.ModifiedAt,
-		boolInt(n.Private), boolInt(n.Decrypted), n.ImageCount, n.Color, n.Source, n.FetchedAt)
-	return err
+		boolInt(n.Private), boolInt(n.Decrypted), n.ImageCount, n.Color, n.Source, n.FetchedAt); err != nil {
+		return fmt.Errorf("写入 notes 失败（id=%s, folder=%s）: %w", n.ID, n.FolderID, err)
+	}
+	for _, img := range imgs {
+		if _, err := tx.Exec(`insert into images(note_id,file_id,name,ext,size,sha256) values(?,?,?,?,?,?)
+			on conflict(note_id,file_id) do update set name=excluded.name, ext=excluded.ext,
+			size=excluded.size, sha256=excluded.sha256`,
+			img.NoteID, img.FileID, img.Name, img.Ext, img.Size, img.SHA256); err != nil {
+			return fmt.Errorf("写入 images 失败（note=%s, file=%s）: %w", img.NoteID, img.FileID, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交事务失败（id=%s）: %w", n.ID, err)
+	}
+	return nil
 }
 
 // TouchNote 只更新时间戳，避免把已抓到的正文覆盖成空。
@@ -161,10 +187,40 @@ func (d *DB) TouchNote(id string, modified int64) error {
 	return err
 }
 
-func (d *DB) NoteExists(id string) bool {
+// Exists 只判断本地有没有这条记录（不看正文是否为空）。
+func (d *DB) Exists(id string) bool {
+	var n int
+	err := d.sql.QueryRow(`select 1 from notes where id=? limit 1`, id).Scan(&n)
+	return err == nil
+}
+
+// HasBody 判断正文是否已抓下来。只有元数据的记录会被下次同步重新抓一遍。
+func (d *DB) HasBody(id string) bool {
 	var n int
 	err := d.sql.QueryRow(`select 1 from notes where id=? and content!='' limit 1`, id).Scan(&n)
 	return err == nil
+}
+
+// NoteExists 保留旧语义：本地存在且正文非空。
+func (d *DB) NoteExists(id string) bool { return d.HasBody(id) }
+
+// FolderCounts 返回 folderId → 条数，供同步过程里增量更新左栏数字。
+func (d *DB) FolderCounts() (map[string]int, error) {
+	rows, err := d.sql.Query(`select folder_id, count(*) from notes group by folder_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
 }
 
 // ModifyMap 返回 id → modify_at，用于增量比对。

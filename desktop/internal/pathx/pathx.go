@@ -90,6 +90,18 @@ func (l Layout) ImagesDir() string  { return filepath.Join(l.Root, "data", "imag
 func (l Layout) WebviewDir() string { return filepath.Join(l.Root, "webview2_cache") }
 func (l Layout) DBPath() string     { return filepath.Join(l.DataDir(), "notes.db") }
 func (l Layout) SyncConfig() string { return filepath.Join(l.ConfigDir(), "sync_config.json") }
+
+// AvatarPath 是本机缓存的账号头像，前端走 /avatar 读它，断网也有图。
+func (l Layout) AvatarPath() string { return filepath.Join(l.ConfigDir(), "user_avatar.jpg") }
+
+// LegacyAvatarPath 是另一款同作者的离线工具留下的头像，允许直接复用。
+func LegacyAvatarPath() string {
+	lad := os.Getenv("LOCALAPPDATA")
+	if lad == "" {
+		return ""
+	}
+	return filepath.Join(lad, "MiHealthOffline", "config", "user_avatar.jpg")
+}
 func (l Layout) AppSettings() string {
 	return filepath.Join(l.ConfigDir(), "app_settings.json")
 }
