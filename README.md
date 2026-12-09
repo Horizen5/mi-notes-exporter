@@ -26,7 +26,7 @@
 
 ### 下载
 
-桌面客户端：**[MiNotesOffline_v1.13.0.exe](https://github.com/Horizen5/mi-notes-exporter/releases/download/v1.13.0/MiNotesOffline_v1.13.0.exe)** · 15.5 MB · Windows 10/11 · 免安装，双击即用
+桌面客户端：**[MiNotesOffline_v1.13.1.exe](https://github.com/Horizen5/mi-notes-exporter/releases/download/v1.13.1/MiNotesOffline_v1.13.1.exe)** · 15.5 MB · Windows 10/11 · 免安装，双击即用
 
 全部产物在 [Releases](https://github.com/Horizen5/mi-notes-exporter/releases) 页：桌面端 exe、Chrome 扩展 zip、root 脚本 zip。
 
