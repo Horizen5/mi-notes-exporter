@@ -24,6 +24,9 @@ func main() {
 		case "--selftest":
 			runSelfTest()
 			return
+		case "--probe-qr":
+			runQRProbe()
+			return
 		case "--serve":
 			port := 8899
 			if i+2 < len(os.Args) {

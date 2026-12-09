@@ -108,17 +108,92 @@ func (a *Auth) isCurrent(seq int) bool {
 	return a.seq == seq
 }
 
+// loginParams 是 serviceLogin 下发的原装参数。
+// callback 与 qs 必须成对使用，自己拼一个 callback（例如直接写 https://i.mi.com/note/h5）
+// 会被 longPolling/loginUrl 判为 code=10025 Callback连接不合法。
+type loginParams struct {
+	Callback string
+	QS       string
+	Sign     string
+	SID      string
+	Theme    string
+}
+
+// decodeOnce 把服务端下发的百分号编码还原一层。
+// qs 在响应里是 %3F... 这种形式，直接塞回 url.Values 会被二次编码，
+// 和签名对不上，所以先解一层再交给 query 编码器。
+func decodeOnce(s string) string {
+	if s == "" || !strings.Contains(s, "%") {
+		return s
+	}
+	if d, err := url.QueryUnescape(s); err == nil && d != "" {
+		return d
+	}
+	return s
+}
+
+// requestLoginParams 第一步握手：向 serviceLogin 要官方原装的 callback / qs / _sign。
+// 未登录时这里同样返回 code=70016（登录验证失败），但 callback、qs、_sign 是齐的，
+// 所以不能因为 code 非 0 就退出，只有缺 callback 才说明握手真失败。
+func (a *Auth) requestLoginParams(ctx context.Context) (loginParams, error) {
+	raw := withQuery(a.Client.baseAcc+PathService, map[string]string{
+		"_json":   "true",
+		"sid":     QRServiceID,
+		"_locale": "zh_CN",
+		"t":       fmt.Sprint(time.Now().UnixMilli()),
+	})
+	obj, resp, err := a.Client.GetJSON(ctx, raw, map[string]string{
+		"Referer":          "https://i.mi.com/",
+		"X-Requested-With": "XMLHttpRequest",
+	})
+	if err != nil {
+		return loginParams{}, err
+	}
+
+	p := loginParams{
+		Callback: decodeOnce(Str(obj["callback"])),
+		QS:       decodeOnce(Str(obj["qs"])),
+		Sign:     Str(obj["_sign"]),
+		SID:      Str(obj["sid"]),
+		Theme:    Str(obj["theme"]),
+	}
+	if p.SID == "" {
+		p.SID = QRServiceID
+	}
+	if p.Callback == "" {
+		code, msg := apiCode(obj)
+		return loginParams{}, &APIError{Stage: "serviceLogin 握手", Status: resp.StatusCode,
+			Code: code, Message: "响应里没有 callback，无法申请二维码（" + msg + "）", URL: raw}
+	}
+	if p.QS == "" {
+		p.QS = "?sid=" + p.SID
+	}
+	return p, nil
+}
+
 // requestLoginURL 取二维码、长轮询地址与扫码落地页。
-// 关键：sid 必须是 i.mi.com；qs 必须带 ?sid=i.mi.com，否则换票阶段拿不到笔记权限。
+// 两步：先握手拿官方 callback/qs/_sign，再用它们申请二维码，规避 10025。
 func (a *Auth) requestLoginURL(ctx context.Context) (qrURL, lpURL, loginURL string, err error) {
+	p, err := a.requestLoginParams(ctx)
+	if err != nil {
+		return "", "", "", err
+	}
+
 	q := url.Values{}
-	q.Set("sid", QRServiceID)
-	q.Set("_qrsize", "240")
-	q.Set("_hasLogo", "false")
-	q.Set("qs", "?sid="+QRServiceID)
-	q.Set("callback", "https://i.mi.com/note/h5")
+	q.Set("sid", p.SID)
+	q.Set("callback", p.Callback)
+	q.Set("qs", p.QS)
+	if p.Sign != "" {
+		q.Set("_sign", p.Sign)
+	}
+	q.Set("_json", "true")
+	q.Set("_qrsize", "480")
 	q.Set("_locale", "zh_CN")
-	q.Set("t", fmt.Sprint(time.Now().UnixMilli()))
+	theme := p.Theme
+	if theme == "" {
+		theme = "light"
+	}
+	q.Set("theme", theme)
 
 	raw := a.Client.baseAcc + PathQRLogin + "?" + q.Encode()
 	obj, _, err := a.Client.GetJSON(ctx, raw, map[string]string{
@@ -212,7 +287,7 @@ func (a *Auth) pollLoop(ctx context.Context, seq int, lpURL string) {
 		}
 		a.emit("auth:scanned", map[string]any{"userId": uid})
 
-		sess, err := a.Exchange(ctx)
+		sess, err := a.ExchangeFromScan(ctx, obj)
 		if err != nil {
 			a.fail(seq, "换票失败", err)
 			return
@@ -319,9 +394,59 @@ func (a *Auth) Exchange(ctx context.Context) (config.Session, error) {
 	return sess, nil
 }
 
+// ExchangeFromScan 优先用扫码长轮询下发的 location / nonce / ssecurity 直接换票。
+// 这条链路最短：location 里已经带 u/s 等票据参数，只差 clientSign。
+// 服务端没下发 location 时退回 serviceLogin 链路。
+func (a *Auth) ExchangeFromScan(ctx context.Context, obj map[string]any) (config.Session, error) {
+	location := Str(obj["location"])
+	if location == "" {
+		return a.Exchange(ctx)
+	}
+	nonce := Str(obj["nonce"])
+	ssecurity := Str(obj["ssecurity"])
+	if ssecurity == "" {
+		ssecurity = a.Client.Cookie("ssecurity")
+	}
+	if ssecurity != "" {
+		a.Client.SetCookie("ssecurity", ssecurity)
+	}
+	if nonce == "" {
+		nonce = fmt.Sprint(time.Now().UnixNano() / int64(time.Millisecond))
+	}
+
+	if err := a.followSTS(ctx, location, nonce, SignNonce(ssecurity, nonce)); err != nil {
+		return config.Session{}, err
+	}
+	token := a.Client.Cookie("serviceToken")
+	if token == "" {
+		return config.Session{}, &APIError{Stage: "STS 换票",
+			Message: "扫码换票链路走完仍未拿到 serviceToken，可能被风控拦截（location=" + location + "）"}
+	}
+
+	uid := Str(obj["userId"])
+	if uid == "" {
+		uid = a.Client.Cookie("userId")
+	}
+	cuid := Str(obj["cUserId"])
+	if cuid == "" {
+		cuid = a.Client.Cookie("cUserId")
+	}
+	sess := config.Session{
+		UserID:       uid,
+		CUserID:      cuid,
+		ServiceToken: token,
+		PassToken:    a.Client.Cookie("passToken"),
+		Ssecurity:    ssecurity,
+		LastSyncAt:   time.Now().Unix(),
+	}
+	a.fillProfile(ctx, &sess)
+	return sess, nil
+}
+
 // followSTS 手动跟 302：每一跳都可能追加 Cookie，serviceToken 就藏在 Set-Cookie 里。
+// 首跳必须把 clientSign 拼到 location 上，这是 STS 校验的必要参数。
 func (a *Auth) followSTS(ctx context.Context, location, nonce, sign string) error {
-	cur := location
+	cur := withClientSign(location, sign)
 	for hop := 0; hop < 6; hop++ {
 		reqURL, err := url.Parse(cur)
 		if err != nil {
@@ -335,7 +460,7 @@ func (a *Auth) followSTS(ctx context.Context, location, nonce, sign string) erro
 		if err != nil {
 			return err
 		}
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		resp.Body.Close()
 
 		if a.Client.Cookie("serviceToken") != "" {
@@ -353,16 +478,24 @@ func (a *Auth) followSTS(ctx context.Context, location, nonce, sign string) erro
 			cur = next
 			continue
 		}
-		// 200 但没拿到票：把最终地址与状态码一并报出来
-		return &APIError{Stage: "STS 跳转", Status: resp.StatusCode,
-			Message: "最终页未下发 serviceToken，可能需重新登录", URL: reqURL.String()}
+		// 200 但没拿到票：把最终地址、状态码和响应片段一并报出来
+		return &APIError{Stage: "STS 跳转", Status: resp.StatusCode, Message: firstLine(body), URL: reqURL.String()}
 	}
 	return &APIError{Stage: "STS 跳转", Message: "重定向次数超过 6 次，链路异常"}
 }
 
-// SignNonce 计算 clientSign：base64(sha1(nonce + ssecurity))。
+// withClientSign 把 clientSign 拼到 location 上；location 可能已经带查询串。
+func withClientSign(location, sign string) string {
+	sep := "&"
+	if !strings.Contains(location, "?") {
+		sep = "?"
+	}
+	return location + sep + "clientSign=" + url.QueryEscape(sign)
+}
+
+// SignNonce 计算 STS 的 clientSign：base64(sha1("nonce=" + nonce + "&" + ssecurity))。
 func SignNonce(ssecurity, nonce string) string {
-	sum := sha1.Sum([]byte(nonce + ssecurity))
+	sum := sha1.Sum([]byte("nonce=" + nonce + "&" + ssecurity))
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
