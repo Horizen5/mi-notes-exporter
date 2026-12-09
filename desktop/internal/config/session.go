@@ -15,6 +15,7 @@ type Session struct {
 	Ssecurity    string `json:"ssecurity"`
 	Nickname     string `json:"nickname"`
 	Avatar       string `json:"avatar"`
+	DeviceID     string `json:"deviceId"` // 固定设备号，续期时一直用同一个
 	Expired      bool   `json:"expired"`
 	LastError    string `json:"lastError"`
 	LastSyncAt   int64  `json:"lastSyncAt"`

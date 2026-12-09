@@ -1,6 +1,13 @@
 /* 仅用于 `--serve` 模式的前端截图与联调：伪造 window.go 绑定，不参与正式构建流程。 */
 (function () {
   const now = Date.now();
+  const qs = new URLSearchParams(location.search);
+
+  // 一个极小的绿色圆点头像，用 data URI 免去网络请求（截图时验证头像/胶囊）
+  const AVATAR_DOT = "data:image/svg+xml;utf8," + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="32" fill="#12a150"/>' +
+    '<text x="32" y="42" font-size="30" text-anchor="middle" fill="#fff" font-family="sans-serif">林</text></svg>');
+
   const folders = [
     { id: "all", name: "全部笔记", kind: "all", count: 128, icon: "list" },
     { id: "0", name: "未分类", kind: "uncategorized", count: 9, icon: "doc" },
@@ -31,10 +38,29 @@
       '<p class="gap">&nbsp;</p><hr><p><strong>附：</strong>周五下午留一小时清空收件箱，比加班两小时有效。</p>';
   };
 
+  // 会话三态：?expired=1 过期、?avatar=1 有真实头像、?nick=0 没有昵称、?guest=1 未登录
+  function mockSession() {
+    const s = {
+      loggedIn: true, userId: "6238419201", nickname: "林一",
+      avatar: qs.get("avatar") === "1" ? AVATAR_DOT : "",
+      expired: qs.get("expired") === "1",
+      lastError: qs.get("expired") === "1" ? '{"R":401,"S":"Err","D":"https://i.mi.com/note/h5"}' : "",
+      lastSyncAt: Math.floor((now - 7200e3) / 1000), loginMode: "qr",
+    };
+    if (qs.get("nick") === "0") s.nickname = "";
+    if (qs.get("guest") === "1") { s.loggedIn = false; s.userId = ""; s.nickname = ""; s.expired = false; }
+    return s;
+  }
+
+  // autook 之后，Account/RefreshAccount 也要跟着变成「已登录」，否则
+  // 前端补资料时会把刚转绿的胶囊又刷回过期态（演示数据自相矛盾）
+  let liveOverride = null;
+  const liveSession = () => liveOverride || mockSession();
+
   const bootstrap = () => ({
-    version: "1.13.1",
+    version: "1.13.2",
     stats: { notes: 128, private: 6, folders: 4, images: 87, lastSync: Math.floor((now - 7200e3) / 1000), dbBytes: 2457600, localOnly: 6 },
-    session: { loggedIn: true, userId: "6238419201", nickname: "林一", avatar: "", expired: false, lastError: "", lastSyncAt: Math.floor((now - 7200e3) / 1000), loginMode: "qr" },
+    session: liveSession(),
     settings: { exportDir: "D:\\Obsidian\\inbox", concurrency: 4, throttleMs: 120, imageFolder: "images", theme: "light", titleStyle: "placeholder", customDataDir: "", lastExportMode: "merge", lastExportAt: 0, syncRange: "latest10", syncFolder: "" },
     folders: folders,
     dataDir: "C:\\Users\\Administrator\\AppData\\Local\\MiNotesOffline",
@@ -62,9 +88,9 @@
     CopyMarkdown: async (id) => "## " + id,
     SyncNow: async (opt) => ({ range: (opt && opt.range) || "latest10", message: "同步完成：新增 2，更新 1，跳过 7，图片 4 张" }),
     CancelSync: async () => true,
-    Account: async () => bootstrap().session,
-    RefreshAccount: async () => bootstrap().session,
-    VerifyNow: async () => bootstrap().session,
+    Account: async () => liveSession(),
+    RefreshAccount: async () => liveSession(),
+    VerifyNow: async () => liveSession(),
     LoginQRStart: async () => ({ image: "", imageOk: false, login: "", seq: 1, hint: "演示模式" }),
     LoginQRStop: async () => {},
     LoginWebStart: async () => {},
@@ -85,9 +111,17 @@
   };
 
   window.go = { main: { App: api } };
-  window.runtime = { EventsOn: () => {}, EventsEmit: () => {} };
+  // 记下前端注册的事件回调，截图脚本可以手动触发，验证「登录成功 → 收红字 + 转绿」这条链
+  const handlers = {};
+  window.runtime = {
+    EventsOn: (name, fn) => { (handlers[name] = handlers[name] || []).push(fn); },
+    EventsEmit: () => {},
+    __fire: (name, data) => (handlers[name] || []).forEach((fn) => fn(data)),
+  };
 
-  // 截图辅助：?note=1 自动打开第一条，?modal=export|login|settings|import，?theme=dark
+  // 截图辅助：?note=1 自动打开第一条；?modal=export|login|account|settings|import；
+  // ?theme=dark；?expired=1 / ?avatar=1 / ?guest=1 切会话态；?autook=1 模拟登录成功；
+  // ?forceaccount=1 强制打开同步面板；?longerr=1 往提示条塞超长文案验证边界。
   document.addEventListener("DOMContentLoaded", function () {
     const p = new URLSearchParams(location.search);
     // 无头截屏时动画常常停在半帧，注入一段关掉过渡的样式，截出来才是最终态
@@ -106,7 +140,26 @@
       if (modal === "export" && window.openExport) window.openExport();
       if (modal === "login" && window.openLogin) window.openLogin();
       if (modal === "account" && window.openAccount) window.openAccount();
+      // 越过三态路由，强制打开同步面板：验证「面板开着的时候账号过期」按钮会不会变
+      if (p.get("forceaccount") === "1" && window.openModal && window.renderAccountPanel) {
+        window.openModal("mdAccount");
+        window.renderAccountPanel();
+      }
       if (p.get("syncing") === "1" && window.setSyncBusy) window.setSyncBusy(true);
+      // 验证提示条边界：塞一段 200 字的长文案，看它会不会撑破卡片
+      if (p.get("longerr") === "1" && window.setBanner) {
+        window.setBanner("loginBanner", "err",
+          "登录凭证已过期，重新扫码或网页登录后即可继续同步。（诊断信息已写入日志：HTTP 401 {\"R\":401,\"S\":\"Err\",\"D\":\"https://i.mi.com/note/h5\"}）"
+          + "这段文字故意写得非常长，用来验证提示条只占两行、超出的部分被省略号截断，而不是把弹窗顶宽或者溢出卡片边界。");
+      }
+      // 模拟登录成功：后端的 auth:ok 事件应该让胶囊转绿、横幅清空、登录弹窗自动关
+      if (p.get("autook") === "1") {
+        const fixed = Object.assign({}, mockSession(), {
+          expired: false, lastError: "", nickname: "林一", avatar: AVATAR_DOT, loginMode: "qr",
+        });
+        liveOverride = fixed;
+        window.runtime.__fire("auth:ok", { session: fixed });
+      }
       if (modal === "settings" && window.openSettings) window.openSettings();
       if (modal === "import" && window.openModal) window.openModal("mdImport");
     }, 700);

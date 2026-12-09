@@ -22,6 +22,9 @@ const (
 	PathNoteAlt  = "/note/detail?id=%s"
 	PathImage    = "/note/note/image/%s"
 	PathProfile  = "/api/user/profile"
+	// PathUsersCard 是账号资料的真接口。注意域名是 api.account.xiaomi.com，
+	// 写成 account.xiaomi.com/pass/usersCard 只会拿回登录页 HTML。
+	PathUsersCard = "https://api.account.xiaomi.com/pass/usersCard?ids="
 	PathService  = "/pass/serviceLogin"
 	PathQRLogin  = "/longPolling/loginUrl"
 	QRServiceID  = "i.mi.com"
@@ -31,13 +34,17 @@ const (
 )
 
 // APIError 带上阶段、HTTP 状态码与小米业务码，出问题时日志能直接定位。
+// 它的 Error() 只进日志，界面上一律走 Friendly()，绝不把这段原文贴到弹窗里。
 type APIError struct {
 	Stage   string
 	Status  int
 	Code    string
 	Message string
 	URL     string
+	Base    error // 被包装的原始错误，IsAuthExpired 仍能顺着链子判断
 }
+
+func (e *APIError) Unwrap() error { return e.Base }
 
 func (e *APIError) Error() string {
 	parts := []string{e.Stage}
@@ -65,15 +72,51 @@ func IsAuthExpired(err error) bool {
 	return false
 }
 
+// Renewable 判断这次失败是否值得先试着用 passToken 静默续期。
+// 与 IsAuthExpired 的区别：70016 也算进来 —— serviceToken 被顶掉时它会返回 70016，
+// 但 passToken 往往还能换出新票，先续一次再决定要不要让用户重登。
+func IsAuthFailure(err error) bool {
+	// 需要人工验证（短信 / 滑块 / 陌生设备）也走「续期失败 → 重新登录」这条路
+	if errors.Is(err, ErrNeedHumanVerify) {
+		return true
+	}
+	var ae *APIError
+	if errors.As(err, &ae) {
+		switch ae.Code {
+		case "70016", "-104", "401", "403", "-6", "-10001":
+			return true
+		}
+		return ae.Status == 401 || ae.Status == 403
+	}
+	return false
+}
+
+// ErrNeedHumanVerify 账号被要求人工验证：passToken 换不出票，
+// 只能让用户重新扫码或走网页登录，不能当成普通网络错误糊过去。
+var ErrNeedHumanVerify = errors.New("账号需要人工验证")
+
+// RenewHook 由 app 层注入：拿本地 passToken 换一张新 serviceToken 并落盘。
+type RenewHook func(ctx context.Context) error
+
+// renewCtxKey 标记「这次请求发生在续期流程内部」，续期自己再遇到 401 时不再递归续期。
+type renewCtxKey struct{}
+
+// renewUnavailable 没有装续期钩子（例如离线单测）时的占位错误。
+var renewUnavailable = errors.New("没有可用的续期钩子")
+
 // Client 是带 Cookie 容器的小米 HTTP 客户端。
 // Cookie 只按名字存（userId/cUserId/serviceToken/passToken），跨两个域共享。
 type Client struct {
 	hc      *http.Client
 	baseIMi string
 	baseAcc string
+	cards   string // 账号资料接口前缀（usersCard）
 
 	mu      sync.RWMutex
 	cookies map[string]string
+
+	renewMu sync.Mutex
+	renew   RenewHook
 }
 
 func NewClient() *Client {
@@ -87,7 +130,23 @@ func NewClient() *Client {
 		},
 		baseIMi: BaseIMi,
 		baseAcc: BaseAccount,
+		cards:   PathUsersCard,
 		cookies: map[string]string{},
+	}
+}
+
+// SetRenewHook 装上「用 passToken 静默换票」的实现。装完以后，任何接口
+// 返回 401/403/70016 都会先续期再重试那一次请求，避免动不动就把账号标成过期。
+func (c *Client) SetRenewHook(h RenewHook) {
+	c.renewMu.Lock()
+	c.renew = h
+	c.renewMu.Unlock()
+}
+
+// SetProfileBase 供单元测试指向 httptest。
+func (c *Client) SetProfileBase(prefix string) {
+	if prefix != "" {
+		c.cards = prefix
 	}
 }
 
@@ -184,8 +243,76 @@ func (c *Client) Request(ctx context.Context, method, rawURL string, body io.Rea
 	return resp, nil
 }
 
-// GetJSON 取 JSON，返回 body 与响应。
+// GetJSON 取 JSON。HTTP 401 / {"R":401} / 70016 一律先静默续期，再重试同一次请求；
+// 只有续期本身也被拒（passToken 失效、需要人工验证）才把错误抛上去标过期。
 func (c *Client) GetJSON(ctx context.Context, rawURL string, headers map[string]string) (map[string]any, *http.Response, error) {
+	before := c.Cookie("serviceToken")
+	obj, resp, err := c.getJSONOnce(ctx, rawURL, headers)
+	err = authEnvelopeError(obj, resp, err)
+
+	if err == nil || !IsAuthFailure(err) || ctx.Value(renewCtxKey{}) != nil {
+		return obj, resp, err
+	}
+
+	// 先用本地 passToken 续一次。续期失败要分三类：
+	//   没有续期钩子 / 鉴权类 → 真过期了，交给上层标 expired
+	//   网络类             → 保留登录态，只是这次没拉到
+	if rerr := c.renewSession(ctx, before); rerr != nil {
+		if errors.Is(rerr, renewUnavailable) || IsAuthFailure(rerr) {
+			return nil, resp, &APIError{Stage: "鉴权", Status: 401, Code: authCode(rerr),
+				Message: "登录凭证已过期，需要重新登录", Base: rerr}
+		}
+		return nil, resp, &APIError{Stage: "续期", Message: "续期没成功：" + err.Error(), Base: rerr}
+	}
+
+	obj, resp, err = c.getJSONOnce(ctx, rawURL, headers)
+	err = authEnvelopeError(obj, resp, err)
+	if err != nil && IsAuthFailure(err) {
+		// 续期成功但接口仍然拒绝：凭据彻底作废
+		return nil, resp, &APIError{Stage: "续期后校验", Status: 401, Code: "70016",
+			Message: "续期后仍被拒绝，需要重新登录", Base: err}
+	}
+	return obj, resp, err
+}
+
+// renewSession 串行化续期：并发同步时多个 401 只会换一次票。
+// before 是失败那次请求用的 serviceToken，若期间已被别的协程换掉，这里直接跳过。
+func (c *Client) renewSession(ctx context.Context, before string) error {
+	c.renewMu.Lock()
+	defer c.renewMu.Unlock()
+	if c.renew == nil {
+		return renewUnavailable
+	}
+	if cur := c.Cookie("serviceToken"); cur != "" && before != "" && cur != before {
+		return nil
+	}
+	return c.renew(context.WithValue(ctx, renewCtxKey{}, true))
+}
+
+// authEnvelopeError 把「HTTP 200 里夹着鉴权失败」的 {R:401} 壳认出来。
+// 注意这里不处理 code=70016：扫码握手在未登录时也会回 70016，
+// 但 callback/qs/_sign 是齐的，把它当失败会把登录流程直接掐死。
+func authEnvelopeError(obj map[string]any, resp *http.Response, err error) error {
+	if err != nil || obj == nil {
+		return err
+	}
+	if code := IDStr(obj["R"]); code == "401" || code == "403" {
+		return &APIError{Stage: "http", Status: 401, Code: code, Message: "接口要求重新登录"}
+	}
+	return nil
+}
+
+// authCode 取错误里的业务码，取不到就给 70016（登录失效的通用码）。
+func authCode(err error) string {
+	var ae *APIError
+	if errors.As(err, &ae) && ae.Code != "" {
+		return ae.Code
+	}
+	return "70016"
+}
+
+// getJSONOnce 是单次请求 + 解析，不含任何续期逻辑。
+func (c *Client) getJSONOnce(ctx context.Context, rawURL string, headers map[string]string) (map[string]any, *http.Response, error) {
 	resp, err := c.Request(ctx, http.MethodGet, rawURL, nil, headers)
 	if err != nil {
 		return nil, nil, err

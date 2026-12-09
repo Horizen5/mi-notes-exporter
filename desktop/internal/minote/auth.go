@@ -2,8 +2,10 @@ package minote
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -303,9 +305,12 @@ func (a *Auth) fail(seq int, title string, err error) {
 	if !a.isCurrent(seq) {
 		return
 	}
-	// 换票失败必须留下具体状态码与业务码，不能静默
+	// 换票失败必须留下具体状态码与业务码，不能静默 —— 但只写日志，
+	// 给界面的是 friendly 那句人话，否则弹窗里又是一片 JSON 和 URL。
 	fmt.Printf("[auth] %s: %v\n", title, err)
-	a.emit("auth:fail", map[string]any{"title": title, "message": err.Error()})
+	a.emit("auth:fail", map[string]any{
+		"title": title, "message": Friendly(err), "detail": err.Error(),
+	})
 }
 
 // finish 在锁内原子翻转状态、落盘并通知前端。
@@ -322,7 +327,10 @@ func (a *Auth) finish(seq int, sess config.Session) config.Session {
 	sess.UpdatedAt = time.Now().Unix()
 	saved, err := a.Store.Commit(sess)
 	if err != nil {
-		a.emit("auth:fail", map[string]any{"title": "凭据保存失败", "message": err.Error()})
+		a.emit("auth:fail", map[string]any{
+			"title": "凭据保存失败", "message": "登录成功但凭据没存进去，重启后需要重新登录",
+			"detail": err.Error(),
+		})
 		return saved
 	}
 	a.emit("auth:ok", map[string]any{"session": Public(saved)})
@@ -346,12 +354,23 @@ func (a *Auth) Exchange(ctx context.Context) (config.Session, error) {
 		return config.Session{}, err
 	}
 	if code, msg := apiCode(obj); code != "" && code != "0" {
+		// 带 notificationUrl 表示小米要求人工验证（短信 / 滑块），passToken 换不动票
+		if nurl := Str(obj["notificationUrl"]); nurl != "" {
+			return config.Session{}, &APIError{Stage: "serviceLogin", Status: resp.StatusCode,
+				Code: code, Message: "账号需要人工验证，请重新扫码或网页登录", URL: raw,
+				Base: ErrNeedHumanVerify}
+		}
 		return config.Session{}, &APIError{Stage: "serviceLogin", Status: resp.StatusCode,
 			Code: code, Message: msg, URL: raw}
 	}
 
 	location := Str(obj["location"])
 	if location == "" {
+		if Str(obj["notificationUrl"]) != "" {
+			return config.Session{}, &APIError{Stage: "serviceLogin", Status: resp.StatusCode,
+				Message: "账号需要人工验证，请重新扫码或网页登录", URL: raw,
+				Base: ErrNeedHumanVerify}
+		}
 		return config.Session{}, &APIError{Stage: "serviceLogin", Status: resp.StatusCode,
 			Message: "响应没有 location，无法进入 STS 换票", URL: raw}
 	}
@@ -499,20 +518,181 @@ func SignNonce(ssecurity, nonce string) string {
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
-// RefreshProfile 单独拉一次个人资料，供登录成功与启动验票后补昵称头像。
+// RefreshProfile 拉真实昵称与头像。
+//
+// 走 usersCard：https://api.account.xiaomi.com/pass/usersCard?ids=<userId>，
+// 这个接口只要 userId 就能拿到 miliaoNick / miliaoIconOrig，不依赖 serviceToken。
+// 以前打的是 i.mi.com/api/user/profile，那条路返回的是登录页或空对象，
+// 于是界面上永远是「用户 8816」加一个字母头像。
 func (a *Auth) RefreshProfile(ctx context.Context) (nickname, avatar, userID string, err error) {
-	obj, _, err := a.Client.GetJSON(ctx, a.Client.baseIMi+PathProfile, map[string]string{
+	uid := firstNonEmpty(a.Client.Cookie("userId"), a.Store.Get().UserID)
+	if uid != "" {
+		obj, _, e := a.Client.GetJSON(ctx, a.Client.cards+url.QueryEscape(uid), map[string]string{
+			"Referer": "https://account.xiaomi.com/",
+			"Accept":  "application/json, text/plain, */*",
+		})
+		if e == nil {
+			nickname, avatar = digUsersCard(obj)
+			userID = uid
+		}
+		err = e
+	}
+	// 没有设置昵称的账号，接口会把 userId 原样回填，这种「昵称」等于没有
+	if nickname == uid {
+		nickname = ""
+	}
+	if nickname != "" && avatar != "" {
+		return nickname, avatar, userID, nil
+	}
+
+	// 兜底：老接口字段名不一样，能捞多少算多少
+	obj, _, e2 := a.Client.GetJSON(ctx, a.Client.baseIMi+PathProfile, map[string]string{
 		"Referer": "https://i.mi.com/note/h5#/",
 	})
-	if err != nil {
-		return "", "", "", err
+	if e2 != nil {
+		if err == nil {
+			err = e2
+		}
+		return nickname, avatar, userID, err
 	}
 	p := payload(obj)
-	nickname = firstNonEmpty(Str(p["nickname"]), Str(p["userName"]), Str(p["miliaoNick"]))
-	avatar = firstNonEmpty(Str(p["icon"]), Str(p["avatarUrl"]), Str(p["avatar"]))
-	userID = Str(p["userId"])
-	return nickname, avatar, userID, nil
+	if nickname == "" {
+		nickname = firstNonEmpty(Str(p["nickname"]), Str(p["userName"]), Str(p["miliaoNick"]))
+	}
+	if avatar == "" {
+		avatar = firstNonEmpty(Str(p["icon"]), Str(p["avatarUrl"]), Str(p["avatar"]), Str(p["miliaoIcon"]))
+	}
+	if userID == "" {
+		userID = Str(p["userId"])
+	}
+	if nickname == userID {
+		nickname = ""
+	}
+	if nickname == "" && avatar == "" {
+		err = errors.New("账号资料里没有昵称与头像字段")
+	}
+	return nickname, avatar, userID, err
 }
+
+// digUsersCard 在 usersCard 的响应里挖昵称与头像。
+// 结构是 {"data":{"list":[{miliaoNick,miliaoIcon,aliasNick,userId}]}}，
+// 同一账号下字段偶尔缺省，所以除了按结构取，还会递归扫一遍同名键。
+func digUsersCard(obj map[string]any) (nick, icon string) {
+	for _, it := range Arr(obj, "data", "list") {
+		m, ok := it.(map[string]any)
+		if !ok {
+			continue
+		}
+		if nick == "" {
+			nick = firstNonEmpty(Str(m["miliaoNick"]), Str(m["aliasNick"]))
+		}
+		if icon == "" {
+			icon = firstNonEmpty(Str(m["miliaoIconOrig"]), Str(m["miliaoIcon"]))
+		}
+	}
+	if nick != "" && icon != "" {
+		return nick, icon
+	}
+	var walk func(v any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			if nick == "" {
+				nick = firstNonEmpty(Str(t["miliaoNick"]), Str(t["aliasNick"]))
+			}
+			if icon == "" {
+				icon = firstNonEmpty(Str(t["miliaoIconOrig"]), Str(t["miliaoIcon"]))
+			}
+			for _, child := range t {
+				walk(child)
+			}
+		case []any:
+			for _, child := range t {
+				walk(child)
+			}
+		}
+	}
+	walk(obj)
+	return nick, icon
+}
+
+// NewDeviceID 生成一个只在本机用的固定设备号。
+// 续期时一直送同一个，避免每次换票都被当成新设备而触发人工验证。
+func NewDeviceID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("minotes-%d", time.Now().UnixNano())
+	}
+	return "minotes-" + hex.EncodeToString(b[:])
+}
+
+// RenewSession 用本地 passToken 静默换一张新 serviceToken，并加密写回配置。
+//
+// 调用方是 Client 的续期钩子：任何接口返回 401/403/70016 都会先走这里，
+// passToken 还有效就继续用，换不出来才算真的过期。
+func (a *Auth) RenewSession(ctx context.Context) (config.Session, error) {
+	cur := a.Store.Get()
+	if cur.PassToken == "" {
+		return cur, &APIError{Stage: "续期", Message: "本地没有 passToken，无法静默续期"}
+	}
+	if cur.UserID != "" {
+		a.Client.SetCookie("userId", cur.UserID)
+	}
+	a.Client.SetCookie("passToken", cur.PassToken)
+	if cur.CUserID != "" {
+		a.Client.SetCookie("cUserId", cur.CUserID)
+	}
+	if cur.Ssecurity != "" {
+		a.Client.SetCookie("ssecurity", cur.Ssecurity)
+	}
+	dev := cur.DeviceID
+	if dev == "" {
+		dev = NewDeviceID()
+	}
+	a.Client.SetCookie("deviceId", dev)
+
+	fresh, err := a.Exchange(ctx)
+	if err != nil {
+		return cur, err
+	}
+	if fresh.ServiceToken == "" {
+		return cur, &APIError{Stage: "续期", Message: "换票没有拿到 serviceToken"}
+	}
+
+	saved, cerr := a.Store.Patch(func(s *config.Session) {
+		s.ServiceToken = fresh.ServiceToken
+		if fresh.PassToken != "" {
+			s.PassToken = fresh.PassToken
+		}
+		if fresh.Ssecurity != "" {
+			s.Ssecurity = fresh.Ssecurity
+		}
+		if fresh.CUserID != "" {
+			s.CUserID = fresh.CUserID
+		}
+		if s.UserID == "" {
+			s.UserID = fresh.UserID
+		}
+		if s.DeviceID == "" {
+			s.DeviceID = dev
+		}
+		if fresh.Nickname != "" {
+			s.Nickname = fresh.Nickname
+		}
+		if fresh.Avatar != "" {
+			s.Avatar = fresh.Avatar
+		}
+		s.Expired = false
+		s.LastError = ""
+	})
+	if cerr != nil {
+		return saved, cerr
+	}
+	a.Client.SetCookie("serviceToken", saved.ServiceToken)
+	a.emit("auth:renewed", map[string]any{"session": Public(saved)})
+	return saved, nil
+}
+
 
 // fillProfile 尽力补昵称与头像，失败不影响登录。
 func (a *Auth) fillProfile(ctx context.Context, sess *config.Session) {

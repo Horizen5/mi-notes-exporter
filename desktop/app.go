@@ -19,7 +19,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const appVersion = "1.13.1"
+const appVersion = "1.13.2"
 
 // App 是绑定给前端的主对象。所有导出方法都会变成 window.go.main.App.*。
 type App struct {
@@ -86,6 +86,7 @@ func NewApp() *App {
 		client:   client,
 	}
 	app.auth = minote.NewAuth(client, store, app.emit)
+	app.attachRenew(client)
 	app.engine = &minote.Engine{
 		DB:          db,
 		Client:      client,
@@ -96,6 +97,20 @@ func NewApp() *App {
 	}
 	app.web = weblogin.New(filepath.Join(layout.WebviewDir(), "login_profile"))
 	return app
+}
+
+// attachRenew 给客户端装上续期钩子：401 不再直接判过期，
+// 先用本地 passToken 换一张新票，换不出来才算真过期。
+func (a *App) attachRenew(c *minote.Client) {
+	c.SetRenewHook(func(ctx context.Context) error {
+		sess, err := a.auth.RenewSession(ctx)
+		if err != nil {
+			a.logLine("warn", "登录凭证续期失败："+err.Error())
+			return err
+		}
+		a.logLine("ok", "登录凭证已自动续期，继续用同一个账号（"+sess.UserID+"）")
+		return nil
+	})
 }
 
 func applyCookies(c *minote.Client, s config.Session) {
@@ -123,6 +138,33 @@ func (a *App) emit(event string, payload any) {
 	runtime.EventsEmit(a.ctx, event, payload)
 }
 
+// logLine 把技术细节写进「实时同步日志」。界面提示条永远只用 Friendly 那句话。
+func (a *App) logLine(level, msg string) {
+	a.emit("sync:log", map[string]any{"level": level, "message": msg, "at": time.Now().UnixMilli()})
+}
+
+// reportAuthProblem 记录一条带阶段的技术日志（HTTP 状态、接口路径、响应摘要都在这儿）。
+func (a *App) reportAuthProblem(stage string, err error) {
+	if err == nil || stage == "" {
+		return
+	}
+	a.logLine("error", stage+"："+err.Error())
+}
+
+// markExpired 统一标记登录过期：状态里只存一句人话，原始错误只进日志。
+// 触发后前端把右上角胶囊切橙点，并把点击路由改成登录视图。
+func (a *App) markExpired(stage string, err error) {
+	text := minote.Friendly(err)
+	if text == "" {
+		text = "登录凭证已过期，请点「重新登录」"
+	}
+	if _, e := a.store.MarkExpired(text); e != nil {
+		a.logLine("warn", "写入过期状态失败："+e.Error())
+	}
+	a.reportAuthProblem(stage, err)
+	a.emit("auth:expired", map[string]any{"session": a.publicSession(), "message": text})
+}
+
 // startup 只做轻量动作：0ms 阻塞打开工作台，1s 后再验票。
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
@@ -141,10 +183,10 @@ func (a *App) bootCheck() {
 func (a *App) doBootCheck() {
 	sess := a.store.Get()
 	if sess.ServiceToken == "" {
-		a.emit("auth:state", map[string]any{"session": minote.Public(sess)})
+		a.emit("auth:state", map[string]any{"session": a.publicSession()})
 		return
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(a.baseCtx(), 25*time.Second)
 	defer cancel()
 	ok, expired, err := a.auth.Verify(ctx)
 	switch {
@@ -158,10 +200,11 @@ func (a *App) doBootCheck() {
 			"kind": "ok", "text": "登录状态有效。要拉云端笔记时点「同步」，默认只取最新 10 条。",
 		})
 	case expired:
-		a.store.MarkExpired("登录已过期（" + shortErr(err) + "）")
-		a.emitSession("auth:expired")
+		// 到这一步说明 passToken 也换不出票了，只能重新登录
+		a.markExpired("启动验票", err)
 	default:
 		// 网络类错误：只提示，不翻过期
+		a.reportAuthProblem("启动验票", err)
 		a.emit("toast", map[string]any{
 			"kind": "warn", "text": "暂时连不上小米服务，已保留登录状态，稍后可手动同步",
 		})
@@ -244,28 +287,24 @@ func (a *App) publicSession() minote.PublicSession {
 	sess := a.store.Get()
 	pub := minote.Public(sess)
 	pub.Avatar = a.avatarSrc(sess.Avatar)
+	pub.LastError = sanitizeLastError(sess.LastError)
 	return pub
 }
 
-func shortErr(err error) string {
-	if err == nil {
-		return "70016"
+// sanitizeLastError 兜住旧版本写进配置里的原始错误（HTTP 状态、JSON 响应体、完整 URL）。
+// 这些内容只该待在日志里，绝不能顺着胶囊或弹窗糊到界面上面。
+func sanitizeLastError(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
 	}
-	var ae *minote.APIError
-	if errors.As(err, &ae) {
-		if ae.Code != "" {
-			return ae.Code
-		}
-		if ae.Status != 0 {
-			return fmt.Sprint(ae.Status)
-		}
-	}
-	s := err.Error()
-	if len(s) > 80 {
-		s = s[:80]
+	if strings.ContainsAny(s, "{}<>\"") || strings.Contains(s, "http") ||
+		strings.Contains(s, "HTTP") || strings.Contains(s, "|") || strings.Contains(s, "code=") {
+		return "登录凭证已过期，请点「重新登录」"
 	}
 	return s
 }
+
 
 func (a *App) emitSession(event string) {
 	a.emit(event, map[string]any{"session": a.publicSession()})
@@ -282,7 +321,7 @@ func (a *App) baseCtx() context.Context {
 func (a *App) syncSilently() {
 	opt := minote.SyncOptions{Range: minote.RangeLatest10}
 	if _, err := a.SyncNow(opt); err != nil {
-		a.emit("sync:error", map[string]any{"message": err.Error()})
+		a.emit("sync:error", map[string]any{"message": minote.Friendly(err), "detail": err.Error()})
 	}
 }
 
@@ -463,11 +502,14 @@ func (a *App) SyncNow(opt minote.SyncOptions) (minote.SyncStats, error) {
 
 	stats, err := a.engine.RunWith(ctx, opt)
 	if err != nil {
+		// 401/70016 到这里说明静默续期也没救回来，才翻过期
 		if minote.IsAuthExpired(err) {
-			a.store.MarkExpired("同步时返回 " + shortErr(err))
-			a.emitSession("auth:expired")
+			a.markExpired("同步", err)
+		} else {
+			a.reportAuthProblem("同步", err)
 		}
-		return stats, err
+		// 回来的错误只带人话，前端直接 toast 也不会露出 JSON
+		return stats, errors.New(minote.Friendly(err))
 	}
 	if !stats.Canceled {
 		a.store.Patch(func(s *config.Session) { s.LastSyncAt = time.Now().Unix() })
@@ -489,15 +531,14 @@ func (a *App) CancelSync() bool {
 	return true
 }
 
-// VerifyNow 手动验票。
+// VerifyNow 手动验票。401 会先走静默续期，续不回来才算过期。
 func (a *App) VerifyNow() (minote.PublicSession, error) {
-	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(a.baseCtx(), 20*time.Second)
 	defer cancel()
 	ok, expired, err := a.auth.Verify(ctx)
 	if expired {
-		a.store.MarkExpired("手动验票返回 " + shortErr(err))
-		a.emitSession("auth:expired")
-		return a.publicSession(), err
+		a.markExpired("手动验票", err)
+		return a.publicSession(), errors.New(minote.Friendly(err))
 	}
 	if ok {
 		a.store.MarkAlive()
@@ -506,7 +547,8 @@ func (a *App) VerifyNow() (minote.PublicSession, error) {
 		return a.publicSession(), nil
 	}
 	if err != nil {
-		return a.publicSession(), err
+		a.reportAuthProblem("手动验票", err)
+		return a.publicSession(), errors.New(minote.Friendly(err))
 	}
 	return a.publicSession(), errors.New("尚未登录")
 }
@@ -533,16 +575,26 @@ func (a *App) LoginWebStart() error {
 		defer cancel()
 		cookies, err := a.web.Run(ctx)
 		if err != nil {
-			a.emit("weblogin:fail", map[string]any{"message": err.Error()})
+			a.reportAuthProblem("网页登录", err)
+			a.emit("weblogin:fail", map[string]any{
+				"message": minote.Friendly(err), "detail": err.Error(),
+			})
 			return
 		}
 		sess, err := a.auth.AdoptCookies(a.ctx, cookies)
 		if err != nil {
-			a.emit("weblogin:fail", map[string]any{"message": err.Error()})
+			a.reportAuthProblem("网页登录接管", err)
+			a.emit("weblogin:fail", map[string]any{
+				"message": minote.Friendly(err), "detail": err.Error(),
+			})
 			return
 		}
 		if sess.Avatar != "" {
 			a.cacheAvatar(sess.Avatar)
+		}
+		// 登录成功即翻正状态：过期标记、错误横幅一起清掉
+		if _, e := a.store.MarkAlive(); e == nil {
+			applyCookies(a.client, a.store.Get())
 		}
 		a.emit("weblogin:ok", map[string]any{"session": a.publicSession()})
 	}()
@@ -576,6 +628,7 @@ func (a *App) Logout() error {
 	a.client = minote.NewClient()
 	a.auth.Client = a.client
 	a.engine.Client = a.client
+	a.attachRenew(a.client)
 	a.emitSession("auth:logout")
 	return nil
 }

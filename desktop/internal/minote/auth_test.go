@@ -91,6 +91,14 @@ func fakeXiaomi(t *testing.T) (*httptest.Server, *int) {
 	mux.HandleFunc("/api/user/profile", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"data":{"nickname":"林一"}}`))
 	})
+	// 真实的账号资料接口：api.account.xiaomi.com/pass/usersCard?ids=<userId>
+	mux.HandleFunc("/pass/usersCard", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ids") != "6238419201" {
+			t.Errorf("usersCard 的 ids 不对：%q", r.URL.Query().Get("ids"))
+		}
+		w.Write([]byte(`&&&START&&&{"result":"ok","code":0,"data":{"list":[{"userId":6238419201,` +
+			`"miliaoNick":"林一","miliaoIcon":"https://i1.mi-img.com/a.jpg"}]}}`))
+	})
 	return srv, &hits
 }
 
@@ -103,6 +111,7 @@ func TestQRLoginChain(t *testing.T) {
 	}
 	client := NewClient()
 	client.SetBase(srv.URL, srv.URL)
+	client.SetProfileBase(srv.URL + "/pass/usersCard?ids=")
 
 	var got map[string]any
 	var mu sync.Mutex
@@ -273,9 +282,14 @@ func TestExchangeFromScanUsesPollLocation(t *testing.T) {
 	mux.HandleFunc("/api/user/profile", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"data":{"nickname":"扫码头像"}}`))
 	})
+	// usersCard 才是真实昵称来源，故意给一个比兜底接口更完整的资料
+	mux.HandleFunc("/pass/usersCard", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"code":0,"data":{"list":[{"miliaoNick":"扫码头像","miliaoIcon":"https://i1.mi-img.com/p.jpg"}]}}`))
+	})
 
 	client := NewClient()
 	client.SetBase(srv.URL, srv.URL)
+	client.SetProfileBase(srv.URL + "/pass/usersCard?ids=")
 	store, _ := config.NewStore(t.TempDir() + "/c.json")
 	auth := NewAuth(client, store, nil)
 

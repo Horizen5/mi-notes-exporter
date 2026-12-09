@@ -201,7 +201,8 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
 .sheetHead .x:hover{background:var(--panel-2);color:var(--ink)}
 .sheetBody{padding:4px 18px 18px;overflow:auto}
 .sheetFoot{display:flex;align-items:center;gap:8px;padding:12px 18px;border-top:1px solid var(--line);background:var(--panel-2)}
-.sheetFoot .hint{flex:1;color:var(--mut);font-size:11.5px}
+.sheetFoot .hint{flex:1;min-width:0;max-width:100%;color:var(--mut);font-size:11.5px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;word-break:break-word;box-sizing:border-box}
 
 .field{margin-bottom:14px}
 .field label{display:block;font-size:12px;color:var(--mut);margin-bottom:6px;font-weight:500}
@@ -262,15 +263,16 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
 .rangeOpt .rd{display:block;font-size:11px;color:var(--mut);margin-top:3px;line-height:1.6}
 .rangeOpt.on .rd{color:var(--ink-2)}
 .rangeOpt .rt em{font-style:normal;color:var(--ok);font-size:11px;margin-left:6px;font-weight:500}
-.accProg{font-size:11.5px;color:var(--accent-ink);margin-top:10px;min-height:16px}
+.accProg{font-size:11.5px;color:var(--accent-ink);margin-top:10px;min-height:16px;
+  max-width:100%;overflow:hidden;text-overflow:ellipsis;word-break:break-word;white-space:nowrap}
 .syncLog{margin-top:10px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2);overflow:hidden}
 .syncLog summary{cursor:pointer;padding:8px 11px;font-size:12px;color:var(--ink-2);font-weight:500;list-style:none}
 .syncLog summary::-webkit-details-marker{display:none}
 .syncLog summary::before{content:"▸";margin-right:6px;color:var(--mut)}
 .syncLog[open] summary::before{content:"▾"}
-.syncLog .lines{max-height:168px;overflow:auto;padding:0 11px 10px;font-size:11.5px;line-height:1.75;
-  color:var(--mut);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
-.syncLog .lines div{white-space:pre-wrap;word-break:break-word}
+.syncLog .lines{max-height:168px;overflow-y:auto;overflow-x:hidden;padding:0 11px 10px;font-size:11.5px;line-height:1.75;
+  color:var(--mut);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;max-width:100%;box-sizing:border-box}
+.syncLog .lines div{white-space:pre-wrap;word-break:break-all;overflow-x:hidden;max-width:100%}
 .syncLog .lines .err{color:var(--bad)}
 .syncLog .lines .ok{color:var(--ok)}
 .accFoot{display:flex;align-items:center;gap:8px;padding-top:14px;margin-top:14px;border-top:1px solid var(--line)}
@@ -286,13 +288,35 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
   background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.6) 45%,transparent 70%);
   animation:sh 1.1s linear infinite}
 @keyframes sh{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
-.loginMsg{min-height:22px;font-size:12px;color:var(--mut);text-align:center;margin-top:2px;visibility:visible}
+.loginMsg{min-height:22px;max-width:100%;box-sizing:border-box;font-size:12px;color:var(--mut);
+  text-align:center;margin-top:2px;padding:0 2px;overflow:hidden;text-overflow:ellipsis;word-break:break-word;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .loginMsg.ok{color:var(--ok)}
 .loginMsg.err{color:var(--bad)}
 .loginMsg.busy{color:var(--accent-ink)}
 .webHint{font-size:12.5px;color:var(--mut);line-height:1.8;background:var(--panel-2);border:1px solid var(--line);
   border-radius:10px;padding:12px 14px}
 .webHint b{color:var(--ink-2)}
+
+/* 弹窗顶部提示条：只放一句中文人话。
+   JSON、HTTP 状态码、接口地址全部进底部日志，绝不在这里出现。
+   max-width + overflow + ellipsis + break-word 是硬约束，任何长文案都撑不破卡片。 */
+.banner{
+  display:flex;align-items:center;gap:8px;
+  max-width:100%;box-sizing:border-box;overflow:hidden;
+  border:1px solid rgba(249,115,22,.42);background:rgba(249,115,22,.08);color:#a8600a;
+  border-radius:10px;padding:7px 10px;font-size:12px;line-height:1.5;margin:0 0 12px;
+}
+html[data-theme="dark"] .banner{border-color:rgba(249,115,22,.45);background:rgba(249,115,22,.12);color:#f0b072}
+.banner .tx{
+  flex:1;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;word-break:break-word;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+}
+.banner.err{border-color:rgba(220,38,38,.38);background:rgba(220,38,38,.07);color:#b91c1c}
+html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);background:rgba(248,113,113,.12);color:#f3a2a2}
+.banner .act{flex:0 0 auto;font-size:12px;font-weight:600;color:inherit;padding:2px 7px;border-radius:6px;background:rgba(0,0,0,.05)}
+.banner .act:hover{background:rgba(0,0,0,.1)}
+
 .tabs{display:flex;gap:2px;padding:3px;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;margin:0 0 14px}
 .tabs button{flex:1;height:30px;border-radius:7px;font-size:12.5px;color:var(--mut);font-weight:500}
 .tabs button.on{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
@@ -316,7 +340,8 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
 .toast.warn .bar{background:#f59e0b}
 .toast.err .bar{background:var(--bad)}
 .toast.ok .bar{background:var(--ok)}
-.toast .tx{flex:1;line-height:1.5}
+.toast .tx{flex:1;min-width:0;line-height:1.5;max-width:100%;overflow:hidden;
+  text-overflow:ellipsis;word-break:break-word;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
 .toast .act{color:var(--accent-ink);font-weight:600;font-size:12.5px;padding:2px 6px;border-radius:6px}
 .toast .act:hover{background:var(--accent-soft)}
 
@@ -345,7 +370,7 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
         </svg>
       </span>
       <span>MiNotes Offline</span>
-      <span class="ver">v1.13.1</span>
+      <span class="ver">v1.13.2</span>
     </div>
     <div class="spacer"></div>
     <div class="ctls">
@@ -444,6 +469,7 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
       <button class="x" data-close="mdLogin"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <div class="sheetBody">
+      <div class="banner err" id="loginBanner" hidden><span class="tx" id="loginBannerTx"></span></div>
       <div class="tabs" id="loginTabs">
         <button data-tab="qr" class="on">扫码登录（推荐）</button>
         <button data-tab="web">网页登录（遇验证码 / 风控时）</button>
@@ -568,7 +594,7 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
         </div>
       </div>
       <div class="result" style="margin-top:4px">
-        <b>MiNotes Offline v1.13.1</b> · MIT License · 非官方开源工具<br>
+        <b>MiNotes Offline v1.13.2</b> · MIT License · 非官方开源工具<br>
         云端只读同步；私密笔记解密全部在本机完成。
       </div>
     </div>
@@ -589,6 +615,8 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
       <button class="x" data-close="mdAccount" title="关闭">✕</button>
     </div>
     <div class="sheetBody">
+      <div class="banner" id="accBanner" hidden><span class="tx" id="accBannerTx"></span>
+        <button class="act" id="accBannerAct" hidden>重新登录</button></div>
       <div class="accHead">
         <div class="bigAv" id="accBigAv">M</div>
         <div class="meta">
@@ -724,6 +752,36 @@ function ico(name, cls) {
 }
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+/* ---------- 文案过滤 ----------
+   后端已经把人话放在 message 里、把技术细节放在 detail 里。
+   这里再兜一层：只要句子看起来像 JSON / URL / HTTP 码，一律换成通用中文，
+   保证任何异常都不会把 {"R":401,...} 或接口地址糊到界面上面。 */
+const RAW_HINT = /https?:\/\/|\{[^}]*\}|\[[^\]]*\]|"R"\s*:|HTTP\s*\d{3}|\bcode=|dial tcp|<\w+>/i;
+function human(e, fallback) {
+  let t = "";
+  if (e == null) t = "";
+  else if (typeof e === "string") t = e;
+  else t = String(e.message || e.title || e.text || "");
+  t = t.replace(/\s+/g, " ").trim();
+  if (!t) return fallback || "操作没完成，展开下方日志查看详情";
+  if (RAW_HINT.test(t)) return fallback || "操作没完成，展开下方日志查看详情";
+  return t.length > 64 ? t.slice(0, 64) + "…" : t;
+}
+
+// setBanner 控制弹窗顶部那条提示：只接受一句人话，空字符串即隐藏
+function setBanner(id, kind, text) {
+  const box = $("#" + id);
+  if (!box) return;
+  const tx = $("#" + id + "Tx") || box.querySelector(".tx");
+  const t = (text || "").trim();
+  box.hidden = !t;
+  box.className = "banner" + (kind ? " " + kind : "");
+  if (tx) { tx.textContent = t; tx.title = t; }
+  const act = $("#" + id + "Act");
+  if (act) act.hidden = !t || kind !== "err";
+}
+
+
 function fmtTime(ms) {
   if (!ms) return "—";
   const d = new Date(ms);
@@ -772,18 +830,22 @@ function renderAccount() {
   const name = $("#accName");
   const av = $("#avatar");
   const logged = !!s.loggedIn;
-  const expired = !!s.expired;
+  const expired = logged && !!s.expired;
   const pill = $("#btnAccount");
   pill.classList.toggle("online", logged && !expired);
-  pill.classList.toggle("expired", logged && expired);
+  pill.classList.toggle("expired", expired);
   dot.className = "dot " + (expired ? "warn" : logged ? "on" : "off");
   let label = "未登录";
-  if (logged) label = expired ? "登录已过期" : (s.nickname || ("用户 " + String(s.userId || "").slice(-4)));
+  if (logged) label = expired ? "登录已过期" : (s.nickname || (s.userId ? "账号 " + String(s.userId).slice(-4) : "已登录"));
   name.textContent = label;
   av.innerHTML = logged ? avatarHTML(s.avatar, s.nickname || "M") : "M";
-  pill.title = expired ? "登录已过期，点击重新登录"
-    : logged ? `已登录 ${s.nickname || ""} · 点击打开账号与同步面板` : "点击登录";
-  $("#loginHint").textContent = expired && s.lastError ? s.lastError : "凭据以 AES-256-GCM 加密存在本机";
+  // 胶囊点击的行为在 openAccount() 里按三态分流，这里只负责提示语
+  pill.title = expired ? "登录已过期，点击直接重新登录"
+    : logged ? `已登录 ${s.nickname || ""} · 点击打开账号与同步面板` : "点击扫码或网页登录";
+  // 底部提示永远是一句人话，lastError 里的技术细节只走日志
+  $("#loginHint").textContent = expired
+    ? "登录凭证已过期，重新登录后即可继续同步"
+    : "凭据以 AES-256-GCM 加密存在本机";
   if (!$("#mdAccount").hidden) renderAccountPanel();
 }
 
@@ -796,7 +858,8 @@ const SCOPE_LABEL = {
 
 function scopeLabel(v) { return SCOPE_LABEL[v] || SCOPE_LABEL.latest10; }
 
-// 同步按钮在同步中变成「停止同步」，点它调 CancelSync
+// 同步按钮在同步中变成「停止同步」，点它调 CancelSync。
+// 账号过期时按钮必须是「重新登录」：过期状态下点同步只会白报一次错。
 function setSyncBusy(on) {
   state.busy.sync = on;
   const b = $("#btnSync");
@@ -806,9 +869,15 @@ function setSyncBusy(on) {
   b.title = on ? "点击立即中断同步，已入库的笔记保留" : "按当前范围增量同步云端笔记";
   const m = $("#accSyncBtn");
   if (m) {
-    m.textContent = on ? "停止同步" : "立即同步";
-    m.classList.toggle("danger", on);
-    m.classList.toggle("accent", !on);
+    if (isExpired()) {
+      m.textContent = "重新登录";
+      m.classList.remove("danger");
+      m.classList.add("accent");
+    } else {
+      m.textContent = on ? "停止同步" : "立即同步";
+      m.classList.toggle("danger", on);
+      m.classList.toggle("accent", !on);
+    }
   }
   if (!on) {
     state.progress = null;
@@ -817,23 +886,32 @@ function setSyncBusy(on) {
   }
 }
 
+const isExpired = () => !!(state.session && state.session.loggedIn && state.session.expired);
+
 /* ---------- 账号与同步面板 ---------- */
+// 账号菜单三态路由：
+//   未登录 / 已过期 → 直接进登录视图（扫码 / 网页两个 Tab），不再先开同步面板，
+//                     也不需要用户先点「退出登录」才能重登。
+//   已登录且有效   → 打开账号与同步面板。
 function openAccount() {
   const s = state.session || {};
-  if (!s.loggedIn) { openLogin(); return; }
+  if (!s.loggedIn || s.expired) { openLogin(); return; }
+  setBanner("accBanner", "", "");
   renderAccountPanel();
   openModal("mdAccount");
 }
 
 function renderAccountPanel() {
   const s = state.session || {};
+  const expired = !!s.expired;
   $("#accBigAv").innerHTML = avatarHTML(s.avatar, s.nickname || "M");
-  $("#accPanelName").textContent = s.nickname || ("用户 " + String(s.userId || "").slice(-4));
+  $("#accPanelName").textContent = s.nickname || (s.userId ? "账号 " + String(s.userId).slice(-4) : "未登录");
   const mode = s.loginMode === "qr" ? "扫码登录" : s.loginMode === "web" ? "网页登录" : "";
   $("#accPanelId").textContent = "ID " + (s.userId || "—") + (mode ? " · " + mode : "")
-    + (s.expired ? " · 已过期" : "");
-  $("#accDotBig").className = "dot " + (s.expired ? "warn" : "on");
-  $("#accHint").textContent = s.expired ? "登录已过期，请重新登录后再同步" : "已入库的笔记不会被同步动作删除";
+    + (expired ? " · 已过期" : "");
+  $("#accDotBig").className = "dot " + (expired ? "warn" : "on");
+  $("#accHint").textContent = expired ? "登录已过期，重新登录后才能继续同步" : "已入库的笔记不会被同步动作删除";
+  setBanner("accBanner", expired ? "err" : "", expired ? "登录凭证已过期，点右侧「重新登录」即可继续同步" : "");
   renderRangeOptions();
   renderSyncLog();
   setSyncBusy(state.busy.sync);
@@ -950,7 +1028,7 @@ async function loadNotes() {
     state.notes = await api.ListNotes(state.folder === "all" ? "all" : state.folder, q);
     renderCards();
   } catch (e) {
-    toast("读取笔记失败：" + e, "err");
+    toast("读取笔记失败：" + human(e), "err");
   }
 }
 
@@ -1001,7 +1079,12 @@ async function startSync() {
   const api = App();
   if (!api) return;
   if (state.busy.sync) return;
-  if (!state.session.loggedIn) { openLogin(); return; }
+  // 未登录或已过期：直接切到登录视图，不在过期状态下发无效请求
+  if (!state.session.loggedIn || isExpired()) {
+    pushLog("warn", "账号不可用，已切到登录视图");
+    openLogin();
+    return;
+  }
   if (state.syncScope === "folder" && !state.syncFolder) {
     toast("先选一个要拉取的文件夹", "warn");
     openAccount();
@@ -1016,12 +1099,13 @@ async function startSync() {
       toast("已停止同步，已入库的笔记保留", "warn");
     } else {
       pushLog("ok", (stats && stats.message) || "同步完成");
-      toast((stats && stats.message) || "同步完成", "ok");
+      toast(human(stats && stats.message, "同步完成"), "ok");
     }
     await refreshAll();
   } catch (e) {
-    pushLog("error", "同步失败：" + e);
-    toast("同步失败：" + e, "err");
+    // 后端已经把技术细节写进日志，这里只显示人话
+    pushLog("error", "同步失败：" + human(e, "同步没完成"));
+    toast("同步失败：" + human(e, "请展开日志查看详情"), "err");
   } finally {
     setSyncBusy(false);
     renderAccountPanel();
@@ -1037,12 +1121,23 @@ async function stopSync() {
       pushLog("warn", "已请求停止，正在中断后续请求…");
       toast("正在停止同步…", "warn");
     }
-  } catch (e) { toast(String(e), "err"); }
+  } catch (e) { toast(human(e), "err"); }
 }
 
 function syncToggle() {
   if (state.busy.sync) stopSync();
   else startSync();
+}
+
+// 账号面板底部主按钮：过期时它不是「立即同步」，而是「重新登录」
+function accountMainAction() {
+  const s = state.session || {};
+  if (!s.loggedIn || s.expired) {
+    closeModal("mdAccount");
+    openLogin();
+    return;
+  }
+  syncToggle();
 }
 
 /* ---------- 阅读器 ---------- */
@@ -1070,7 +1165,7 @@ async function openNote(id) {
     $("#readBody").scrollTop = 0;
     renderCards();
   } catch (e) {
-    toast("打开笔记失败：" + e, "err");
+    toast("打开笔记失败：" + human(e), "err");
   }
 }
 
@@ -1245,7 +1340,7 @@ async function pickExportDir() {
       state.selection.dir = dir;
       $("#expDir").value = dir;
     }
-  } catch (e) { toast(String(e), "err"); }
+  } catch (e) { toast(human(e), "err"); }
 }
 
 async function doExport() {
@@ -1288,8 +1383,8 @@ async function doExport() {
     $("#expPhase").textContent = "导出失败";
     const r = $("#expResult");
     r.hidden = false;
-    r.innerHTML = `<span style="color:var(--bad)">${esc(String(e))}</span>`;
-    toast("导出失败：" + e, "err");
+    r.innerHTML = `<span style="color:var(--bad)">${esc(human(e))}</span>`;
+    toast("导出失败：" + human(e), "err");
   } finally {
     state.busy.export = false;
     $("#btnDoExport").disabled = false;
@@ -1318,7 +1413,7 @@ async function saveSettings(patch) {
     state.settings = saved;
     if (patch.theme) setTheme(patch.theme, false);
   } catch (e) {
-    toast("设置保存失败：" + e, "err");
+    toast("设置保存失败：" + human(e), "err");
   }
 }
 
@@ -1346,7 +1441,7 @@ async function migrateDir() {
     if (!confirm(`把数据迁到：\n${dir}\n\n完成后需要重启，旧目录会保留一份。`)) return;
     const to = await api.MigrateDataDir(dir);
     toast("已迁移到 " + to, "ok", { label: "立即重启", run: () => api.RestartApp() });
-  } catch (e) { toast("迁移失败：" + e, "err"); }
+  } catch (e) { toast("迁移失败：" + human(e), "err"); }
 }
 
 /* ---------- 导入 ---------- */
@@ -1363,7 +1458,7 @@ async function pickDB() {
     const p = await api.PickNoteDB();
     if (!p) return;
     runImport(() => api.ImportLocalDB(p), "正在读取 note.db 并解密私密笔记…");
-  } catch (e) { toast(String(e), "err"); }
+  } catch (e) { toast(human(e), "err"); }
 }
 
 async function scanADB() {
@@ -1379,7 +1474,7 @@ async function scanADB() {
     }
     sel.innerHTML = devs.map((d) => `<option value="${esc(d.serial)}">${esc(d.serial)} · ${esc(d.state)}</option>`).join("");
     toast(`检测到 ${devs.length} 台设备`, "ok");
-  } catch (e) { toast("扫描失败：" + e, "err"); }
+  } catch (e) { toast("扫描失败：" + human(e), "err"); }
 }
 
 async function pullADB() {
@@ -1406,8 +1501,8 @@ async function runImport(fn, phase) {
     toast("导入完成", "ok");
     await refreshAll();
   } catch (e) {
-    $("#impResult").innerHTML = `<span style="color:var(--bad)">${esc(String(e))}</span>`;
-    toast("导入失败：" + e, "err");
+    $("#impResult").innerHTML = `<span style="color:var(--bad)">${esc(human(e))}</span>`;
+    toast("导入失败：" + human(e), "err");
   } finally {
     state.busy.import = false;
   }
@@ -1509,7 +1604,7 @@ function bindEvents() {
       applyBootstrap(await App().ReloadDB());
       await loadNotes();
       toast("本地库已重载", "ok");
-    } catch (e) { toast("重载失败：" + e, "err"); }
+    } catch (e) { toast("重载失败：" + human(e), "err"); }
   };
   $("#btnRelogin").onclick = () => { closeModal("mdSettings"); openLogin(); };
   $("#btnLogout").onclick = doLogout;
@@ -1526,7 +1621,8 @@ function bindEvents() {
     state.syncFolder = e.target.value;
     saveSettings({ syncFolder: state.syncFolder });
   };
-  $("#accSyncBtn").onclick = syncToggle;
+  $("#accSyncBtn").onclick = accountMainAction;
+  $("#accBannerAct").onclick = () => { closeModal("mdAccount"); openLogin(); };
   $("#btnAccLogout").onclick = doLogout;
 }
 
@@ -1536,10 +1632,12 @@ async function doLogout() {
     await App().Logout();
     state.session = { loggedIn: false };
     renderAccount();
+    setBanner("loginBanner", "", "");
+    setBanner("accBanner", "", "");
     toast("已退出登录", "ok");
     closeModal("mdAccount");
     closeModal("mdSettings");
-  } catch (e) { toast(String(e), "err"); }
+  } catch (e) { toast(human(e), "err"); }
 }
 
 function debounce(fn, ms) {
@@ -1548,40 +1646,54 @@ function debounce(fn, ms) {
 }
 
 function openLogin() {
+  // 先按当前会话状态把顶部提示定好，再开弹窗，避免先闪一帧空白
+  const s = state.session || {};
+  setBanner("loginBanner", s.loggedIn && s.expired ? "err" : "",
+    s.loggedIn && s.expired ? "登录凭证已过期，重新扫码或网页登录后即可继续同步" : "");
   openModal("mdLogin");
   switchLoginTab("qr");
-  if (state.session.expired && state.session.lastError) setLoginMsg(state.session.lastError, "err");
 }
 
 function bindBackendEvents() {
   const rt = window.runtime;
   if (!rt || !rt.EventsOn) return;
-  rt.EventsOn("auth:ok", (d) => {
-    state.session = d.session || state.session;
+
+  // 登录成功后的统一收尾：状态翻正 → 清所有错误横幅 → 胶囊转绿 → 关登录视图。
+  // 扫码与网页登录走同一条路，不再各写一份。
+  function afterLogin(d, text) {
+    state.session = (d && d.session) || state.session;
     renderAccount();
-    setLoginMsg("登录成功", "ok");
-    toast("登录成功，点「同步」按范围拉取", "ok");
+    setBanner("loginBanner", "", "");
+    setBanner("accBanner", "", "");
+    setLoginMsg(text || "登录成功", "ok");
+    toast(text || "登录成功，点「同步」按范围拉取", "ok");
     setTimeout(() => closeModal("mdLogin"), 600);
     // 登录后补真实昵称与头像，并把头像缓存到本机
     refreshAccount(true);
-  });
-  rt.EventsOn("weblogin:ok", (d) => {
-    state.session = d.session || state.session;
+  }
+
+  rt.EventsOn("auth:ok", (d) => afterLogin(d, "登录成功"));
+  rt.EventsOn("weblogin:ok", (d) => { afterLogin(d, "网页登录成功，已接管登录状态"); closeModal("mdLogin"); });
+  rt.EventsOn("auth:renewed", (d) => {
+    state.session = (d && d.session) || state.session;
     renderAccount();
-    closeModal("mdLogin");
-    toast("网页登录成功，已接管登录状态", "ok");
-    refreshAccount(true);
+    pushLog("ok", "登录凭证已自动续期，账号保持在线");
+    if (!$("#mdAccount").hidden) renderAccountPanel();
   });
   rt.EventsOn("weblogin:fail", (d) => {
+    const msg = human(d && d.message, "网页登录没完成，可以改用扫码");
+    setBanner("loginBanner", "err", msg);
     const m = $("#webMsg");
-    m.textContent = d.message || "网页登录失败";
+    m.textContent = msg;
     m.className = "loginMsg err";
-    toast("网页登录失败：" + (d.message || ""), "err");
+    pushLog("error", "网页登录失败：" + ((d && (d.detail || d.message)) || ""));
+    toast("网页登录失败：" + msg, "err");
   });
   rt.EventsOn("auth:expired", (d) => {
-    state.session = d.session || state.session;
+    state.session = (d && d.session) || state.session;
     renderAccount();
-    toast("登录已过期（" + ((d.session && d.session.lastError) || "70016") + "）", "warn", {
+    if (!$("#mdAccount").hidden) renderAccountPanel();
+    toast(human(d && d.message, "登录凭证已过期，请重新登录"), "warn", {
       label: "重新登录", run: openLogin,
     });
   });
@@ -1589,8 +1701,12 @@ function bindBackendEvents() {
   rt.EventsOn("auth:state", (d) => { state.session = d.session || { loggedIn: false }; renderAccount(); });
   rt.EventsOn("auth:logout", (d) => { state.session = (d && d.session) || { loggedIn: false }; renderAccount(); });
   rt.EventsOn("auth:fail", (d) => {
-    setLoginMsg((d.title || "登录失败") + "：" + (d.message || ""), "err");
-    toast((d.title || "登录失败") + "：" + (d.message || ""), "err");
+    const title = human(d && d.title, "登录没完成");
+    const msg = human(d && d.message, "可以换个方式重试，比如改用网页登录");
+    setBanner("loginBanner", "err", title + "：" + msg);
+    setLoginMsg(title + "：" + msg, "err");
+    pushLog("error", title + "：" + ((d && (d.detail || d.message)) || ""));
+    toast(title + "：" + msg, "err");
   });
   rt.EventsOn("sync:start", (d) => {
     setSyncBusy(true);
@@ -1620,8 +1736,10 @@ function bindBackendEvents() {
   });
   rt.EventsOn("sync:error", (d) => {
     setSyncBusy(false);
-    pushLog("error", "同步失败：" + ((d && d.message) || ""));
-    toast("同步失败：" + ((d && d.message) || ""), "err");
+    const msg = human(d && d.message, "同步没完成");
+    pushLog("error", "同步失败：" + ((d && (d.detail || d.message)) || msg));
+    toast("同步失败：" + msg, "err");
+    renderAccountPanel();
   });
   rt.EventsOn("folders:refresh", (list) => { state.folders = list; renderFolders(); });
   rt.EventsOn("notes:refresh", () => loadNotes());
@@ -1660,7 +1778,7 @@ async function boot() {
       $("#readEmpty").querySelector("p").innerHTML = "点右上角「同步」按范围拉取云端笔记（默认只取最新 10 条），或在左栏「导入」选本地 note.db。";
     }
   } catch (e) {
-    toast("读取本地数据失败：" + e, "err");
+    toast("读取本地数据失败：" + human(e), "err");
   }
 }
 

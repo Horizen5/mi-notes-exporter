@@ -238,6 +238,7 @@ func (e *Engine) RunWith(ctx context.Context, opt SyncOptions) (SyncStats, error
 		imgCount int
 		metaOnly int
 		failMsgs []string
+		failText string // 第一处失败的人话版本，只它进 stats.Message
 	)
 	sem := make(chan struct{}, max(1, e.Concurrency))
 	var wg sync.WaitGroup
@@ -266,6 +267,9 @@ func (e *Engine) RunWith(ctx context.Context, opt SyncOptions) (SyncStats, error
 				if len(failMsgs) < 20 {
 					failMsgs = append(failMsgs, meta.ID+": "+err.Error())
 				}
+				if failText == "" {
+					failText = Friendly(err)
+				}
 				e.log("error", "笔记 "+meta.ID+" 抓取失败："+err.Error())
 				e.progress("notes", done, len(todo), meta.Snippet, "")
 				return
@@ -275,6 +279,9 @@ func (e *Engine) RunWith(ctx context.Context, opt SyncOptions) (SyncStats, error
 				failed++
 				if len(failMsgs) < 20 {
 					failMsgs = append(failMsgs, meta.ID+": "+err.Error())
+				}
+				if failText == "" {
+					failText = "本地数据库写入失败"
 				}
 				e.log("error", err.Error())
 				e.progress("notes", done, len(todo), meta.Snippet, "")
@@ -345,8 +352,8 @@ func (e *Engine) RunWith(ctx context.Context, opt SyncOptions) (SyncStats, error
 	case stats.Canceled:
 		stats.Message = fmt.Sprintf("已停止同步：本次新增 %d，更新 %d，已入库的保留", stats.Added, stats.Updated)
 	case len(failMsgs) > 0:
-		stats.Message = fmt.Sprintf("同步完成：新增 %d，更新 %d，失败 %d，首条错误：%s",
-			stats.Added, stats.Updated, stats.Failed, failMsgs[0])
+		stats.Message = fmt.Sprintf("同步完成：新增 %d，更新 %d，失败 %d（%s）",
+			stats.Added, stats.Updated, stats.Failed, failText)
 	case len(todo) == 0:
 		stats.Message = fmt.Sprintf("没有需要更新的笔记（清单 %d 条，跳过 %d 条）", stats.Total, stats.Skipped)
 	case stats.MetaOnly > 0:

@@ -92,12 +92,12 @@ cd desktop
 wails build -clean -ldflags="-s -w"
 ```
 
-需要 Go 1.26+、Wails CLI v2、WebView2 运行时（Win10/11 自带）。产物在 `desktop/build/bin/MiNotesOffline_v1.13.1.exe`。
+需要 Go 1.26+、Wails CLI v2、WebView2 运行时（Win10/11 自带）。产物在 `desktop/build/bin/MiNotesOffline_v1.13.2.exe`。
 
 想确认登录通道通不通，跑这行的无窗口自检（只发 HTTP，不弹界面）：
 
 ```bash
-MiNotesOffline_v1.13.1.exe --probe-qr
+MiNotesOffline_v1.13.2.exe --probe-qr
 ```
 
 它会先向账号服务要一次官方回调参数，再申请二维码，打出 callback、二维码地址、图片字节数与结果；出现 `10025 Callback连接不合法` 会原样报出来。
@@ -481,6 +481,13 @@ flowchart LR
 两代的图片都指向 `files/attachment/` 里同名的文件，`export.py` 会统一归一化后按位置内联。
 
 ## 📋 更新日志
+
+### v1.13.2
+- 账号菜单按三态分流：未登录或已过期时点胶囊直接进登录视图，不再先甩一个「同步面板」让人先退出登录
+- 过期后同步面板的主按钮变成「重新登录」，避免在失效状态下发无效请求
+- 接口返回 401 先用本地 passToken 静默续期并重试一次，只有 passToken 也换不出票才提示重新登录
+- 真实昵称与头像改走 `usersCard` 接口，右上角胶囊显示昵称与头像，不再是「用户 8816」
+- 弹窗提示条只显示中文短句，HTTP 状态码、响应体与接口地址一律只进「实时同步日志」
 
 ### v1.13.1
 - 修复云端清单解析：id / folderId 统一按字符串归一，`notes` / `items` 等字段别名也认；正文接口返回空时改为先落元数据，不再出现「文件夹有了、笔记 0 条」
