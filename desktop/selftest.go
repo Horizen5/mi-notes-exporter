@@ -17,7 +17,7 @@ import (
 )
 
 // runSelfTest 是无窗口自检：不建窗口、不写桌面，只在控制台输出结果。
-// 用法：MiNotesOffline_v0.1.0.exe --selftest
+// 用法：MiNotesOffline_v1.13.0.exe --selftest
 func runSelfTest() {
 	pass, fail := 0, 0
 	check := func(name string, err error) {

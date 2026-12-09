@@ -13,7 +13,7 @@ import (
 
 // runQRProbe 打真实接口验证「两步握手 → 申请二维码」不再报 10025。
 // 只发 HTTP、不建窗口、不写凭据，用完 Environment.Exit 直接退。
-// 用法：MiNotesOffline_v0.1.0.exe --probe-qr
+// 用法：MiNotesOffline_v1.13.0.exe --probe-qr
 func runQRProbe() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

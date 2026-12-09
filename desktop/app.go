@@ -19,7 +19,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const appVersion = "0.1.0"
+const appVersion = "1.13.0"
 
 // App 是绑定给前端的主对象。所有导出方法都会变成 window.go.main.App.*。
 type App struct {

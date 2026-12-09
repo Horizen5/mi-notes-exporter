@@ -26,7 +26,7 @@
 
 ### 下载
 
-桌面客户端：**[MiNotesOffline_v0.1.0.exe](https://github.com/Horizen5/mi-notes-exporter/releases/download/v1.13.0/MiNotesOffline_v0.1.0.exe)** · 15.5 MB · Windows 10/11 · 免安装，双击即用
+桌面客户端：**[MiNotesOffline_v1.13.0.exe](https://github.com/Horizen5/mi-notes-exporter/releases/download/v1.13.0/MiNotesOffline_v1.13.0.exe)** · 15.5 MB · Windows 10/11 · 免安装，双击即用
 
 全部产物在 [Releases](https://github.com/Horizen5/mi-notes-exporter/releases) 页：桌面端 exe、Chrome 扩展 zip、root 脚本 zip。
 
@@ -90,12 +90,12 @@ cd desktop
 wails build -clean -ldflags="-s -w"
 ```
 
-需要 Go 1.26+、Wails CLI v2、WebView2 运行时（Win10/11 自带）。产物在 `desktop/build/bin/MiNotesOffline_v0.1.0.exe`。
+需要 Go 1.26+、Wails CLI v2、WebView2 运行时（Win10/11 自带）。产物在 `desktop/build/bin/MiNotesOffline_v1.13.0.exe`。
 
 想确认登录通道通不通，跑这行的无窗口自检（只发 HTTP，不弹界面）：
 
 ```bash
-MiNotesOffline_v0.1.0.exe --probe-qr
+MiNotesOffline_v1.13.0.exe --probe-qr
 ```
 
 它会先向账号服务要一次官方回调参数，再申请二维码，打出 callback、二维码地址、图片字节数与结果；出现 `10025 Callback连接不合法` 会原样报出来。

@@ -2,7 +2,7 @@
 
 Windows 上的小米笔记离线工作台：本地优先浏览、全文检索、批量导出，外加一条「私密笔记解密」的通路。非官方开源工具，MIT 授权。
 
-![版本](https://img.shields.io/badge/版本-v0.1.0-1d76db)
+![版本](https://img.shields.io/badge/版本-v1.13.0-1d76db)
 ![License](https://img.shields.io/badge/License-MIT-2ea44f)
 ![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
@@ -83,12 +83,12 @@ Windows 上的小米笔记离线工作台：本地优先浏览、全文检索、
 wails build -clean -ldflags="-s -w"
 ```
 
-零 CGO：SQLite 用 `modernc.org/sqlite`，产物是单个 exe。输出在 `build\bin\MiNotesOffline_v0.1.0.exe`。
+零 CGO：SQLite 用 `modernc.org/sqlite`，产物是单个 exe。输出在 `build\bin\MiNotesOffline_v1.13.0.exe`。
 
 自检（不建窗口，纯控制台）：
 
 ```bash
-MiNotesOffline_v0.1.0.exe --selftest
+MiNotesOffline_v1.13.0.exe --selftest
 ```
 
 会检查数据目录、凭据加密、本地库读写、时间戳精度、私密笔记解密、四档标题、三种导出。退出码非 0 表示有失败项。
