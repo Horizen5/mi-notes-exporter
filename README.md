@@ -1,573 +1,123 @@
-# 小米笔记导出工具
+<div align="center">
 
-![GitHub release (latest by date)](https://img.shields.io/github/v/release/Horizen5/mi-notes-exporter)
-![GitHub downloads](https://img.shields.io/github/downloads/Horizen5/mi-notes-exporter/total?label=downloads)
-![GitHub stars](https://img.shields.io/github/stars/Horizen5/mi-notes-exporter)
-![GitHub forks](https://img.shields.io/github/forks/Horizen5/mi-notes-exporter)
-![GitHub issues](https://img.shields.io/github/issues/Horizen5/mi-notes-exporter)
-![License](https://img.shields.io/github/license/Horizen5/mi-notes-exporter)
+<img src="desktop/build/appicon.png" width="84" alt="MiNotes Offline Logo">
 
-把小米笔记搬到本地。三条路互不依赖：独立桌面客户端、浏览器扩展、root 直读手机数据库，按你手上的设备条件挑一条。
+# MiNotes Offline · 小米笔记导出工具
 
-非官方开源工具，与小米公司无关联。所有数据只在本机处理，不上传任何服务器，仅用于备份自己的笔记。
+把小米笔记完整搬到本地——支持离线三栏阅读、全文检索、批量导出 Markdown / ZIP 与私密笔记解密。
 
-## 三种使用方式
+[![GitHub release](https://img.shields.io/github/v/release/Horizen5/mi-notes-exporter?style=flat-square&color=ff6a1f)](https://github.com/Horizen5/mi-notes-exporter/releases)
+[![GitHub downloads](https://img.shields.io/github/downloads/Horizen5/mi-notes-exporter/total?style=flat-square&label=downloads)](https://github.com/Horizen5/mi-notes-exporter/releases)
+[![GitHub stars](https://img.shields.io/github/stars/Horizen5/mi-notes-exporter?style=flat-square)](https://github.com/Horizen5/mi-notes-exporter/stargazers)
+[![License](https://img.shields.io/github/license/Horizen5/mi-notes-exporter?style=flat-square)](LICENSE)
 
-|  | 方式一 · 桌面客户端 App | 方式二 · 浏览器扩展 | 方式三 · Root 直读本地库 |
-|---|---|---|---|
-| 形态 | Windows 单文件 exe，打开即工作台 | Chrome / Edge 侧边栏扩展 | 手机 root 后 adb 拉库 + Python 脚本 |
-| 需要 root | 不需要 | 不需要 | 需要（Magisk / KernelSU） |
-| 登录 | 扫码或内置网页登录，二选一 | 先在浏览器里登录小米云 | 不登录，直接读 `note.db` |
-| 数据来源 | 小米云，增量同步进本地 SQLite | 小米云 | 手机本地 `note.db` |
-| 私密笔记 | 导入本地库后本机解密 | 拿不到解密后的正文 | **可解成明文** |
-| 图片 | Go 并发下载 + 内容哈希去重，落本地缓存 | 逐张下载，受反爬限流 | 原图直出，277 MB 一次到位 |
-| 导出 | 原生目录选择器，合并 / 逐条 / ZIP 三模式 | 一个文件夹一个 md 或一个 zip | 一便签一 md + 可搜索 HTML 全集 |
-| 适合谁 | 想当本地笔记库天天看，批量导进 Obsidian | 临时导一次，不想装东西 | 有 root，私密笔记也要一起导 |
+**简体中文** | [English](docs/README_en.md) · [更新日志](CHANGELOG.md) · [问题反馈](https://github.com/Horizen5/mi-notes-exporter/issues)
 
-### 下载
+<br>
 
-桌面客户端：**[MiNotesOffline_v1.13.9.exe](https://github.com/Horizen5/mi-notes-exporter/releases/download/v1.13.9/MiNotesOffline_v1.13.9.exe)** · 15.7 MB · Windows 10/11 · 免安装，双击即用
+<img src="docs/images/desktop-workbench.png" alt="MiNotes Offline 工作台" width="880">
 
-全部产物在 [Releases](https://github.com/Horizen5/mi-notes-exporter/releases) 页：桌面端 exe、Chrome 扩展 zip、root 脚本 zip。
+</div>
 
-## 🧭 目录
-
-```
-├── desktop/            方式一：Go + Wails 桌面客户端
-│   ├── internal/minote/   增量同步、本地库、解密、渲染、导出
-│   ├── internal/weblogin/ 网页登录窗口的会话交接
-│   └── frontend/dist/     三栏工作台（单文件 HTML）
-├── manifest.json 等    方式二：Chrome 扩展（MV3）
-├── root/               方式三：root 脚本
-│   ├── pull.py           手机端打包 + adb 拉取 + 解包
-│   ├── decrypt.py        解密私密笔记
-│   └── export.py         note.db → HTML / Markdown / 图片总览
-└── docs/
-    ├── 使用说明.md            方式二：安装与设置
-    ├── 使用说明-root.md       方式三：前置条件与排错
-    ├── 原理-私密笔记加密.md    AES-256-CBC 参数、IV 推导、密码为何不参与
-    └── images/                界面截图
-```
+> 非官方开源工具，与小米公司无关联。所有笔记、图片与凭据仅在本地处理，不上传任何第三方服务器。
 
 ---
 
-# 方式一：桌面客户端 App
+## 下载与使用方式
 
-![工作台](docs/images/desktop-workbench.png)
+提供三种互不依赖的备份方案，按手头设备条件选择即可：
 
-Windows 独立程序，Go + Wails 写的，零 CGO、单文件、免安装。打开直接进本地笔记工作台，不会先甩一个登录页给你——库里没数据也能进，同步在后台跑。
+| 方案 | 形态 | 需要 Root | 适用场景 | 入口 |
+|---|---|---|---|---|
+| **桌面客户端（推荐）** | Windows 单文件免安装 `.exe` | 否 | 日常离线阅读、全文检索、批量导出 Obsidian | **[下载 v1.13.9](https://github.com/Horizen5/mi-notes-exporter/releases/download/v1.13.9/MiNotesOffline_v1.13.9.exe)**（15.7 MB） |
+| **Chrome / Edge 扩展** | 浏览器侧边栏扩展 | 否 | 临时导出一次，不想运行桌面程序 | [安装与使用说明](docs/使用说明.md) |
+| **Root 直读脚本** | Python + ADB 拉取手机库 | 是 | 手机已 Root，需完整导出并解密本地私密笔记 | [Root 导出教程](docs/使用说明-root.md) |
 
-## 功能
+全部历史版本与三端产物包均托管在 [Releases](https://github.com/Horizen5/mi-notes-exporter/releases)。
 
-- **三栏工作台**：左栏文件夹与条数，中栏全文秒搜 + 笔记卡片，右栏图文阅读器，原图直接渲染，一键复制 Markdown
-- **双模登录**：默认扫码；碰上验证码、滑块、风控，切到「网页登录」，在内置窗口里走官方登录流程，完成后自动接管会话
-- **断点增量同步**：只抓新增和改过内容的笔记，图片按内容哈希去重，并发数和请求间隔可调
-- **三种导出**：按文件夹合并成一个 md、每条笔记一个 md、或直接打成标准 zip。ZIP 由程序自己写盘，不经过浏览器下载器，不会被改名成「下载.zip」
-- **拉取范围可控**：默认「测试模式」只取最新 10 条，另有 30 条、指定文件夹、全量三档；测试期不翻全量清单，也不在启动时自动拉取
-- **边同步边出结果**：每抓完一条就入库并推给界面，左栏计数与中栏卡片实时增长；同步中点「停止同步」立即中断，已入库的保留
-- **本地库导入**：选手机里的 `note.db`，或用 ADB 一键拉取。私密笔记在本机用 AES-256-CBC 解密，打上「私密已解密」标记后照常检索、导出
-- **浅色 / 深色主题**，顶栏控件统一 36px 高
+---
+
+## 桌面客户端特性
+
+- **三栏离线工作台**：左栏文件夹分类与计数，中栏毫秒级全文搜索与排序切换（修改时间 / 创建时间、正倒序），右栏图文阅读器与一键复制 Markdown。
+- **双模登录与静默续期**：支持扫码登录与内置 WebView2 官方网页登录；接口遇 `401 / 70016` 自动用 `passToken` 静默续期，不打断批量同步。
+- **可控增量同步**：提供「最新 10 条 / 30 条 / 指定文件夹 / 全量」四档范围，支持随时中断；同步期间自动锁定正在阅读的列表位置并做滚动锚定，防止卡片跳动。
+- **图文原子落盘**：正文与图片同一事务入库，图片按内容 SHA-256 去重缓存；断网同样可读原图，点击支持大图预览。
+- **本地文件夹隐私锁**：支持左栏右键为敏感文件夹加锁（设置页统一管理口令），一次解锁全部加锁文件夹，重启软件自动上锁；未解锁前从后端拦截列表、全局搜索与导出。
+- **正文网址安全跳转**：自动识别正文 `http(s)://` 与 `www.` 网址并规避中文粘连与版本号误判，支持 `Ctrl + 左键` 或右键直接唤起默认浏览器。
+- **三种无损导出**：按文件夹合并、逐条 Markdown（适配 Obsidian 双链）或 Go 直接打包标准 ZIP，支持自定义标题占位样式与 YAML frontmatter。
+- **私密笔记本地解密**：支持导入手机 `note.db` 或通过 ADB 拉取，使用本机密钥文件进行 AES-256-CBC 离线解密。
+
+<details>
+<summary>更多界面截图（深色主题 / 账号与同步面板）</summary>
+
+<br>
+
+**深色主题**
 
 ![深色主题](docs/images/desktop-dark.png)
 
-## 数据放在哪
+**账号与同步范围面板**
 
-全部在 `%LocalAppData%\MiNotesOffline\` 下，桌面不留文件：
+![账号面板](docs/images/desktop-account.png)
 
-```
+</details>
+
+---
+
+## 本地数据与安全
+
+桌面端所有数据默认保存在 `%LocalAppData%\MiNotesOffline\`（可在设置中迁移至其他盘符），桌面与安装目录零残留：
+
+```text
 %LocalAppData%\MiNotesOffline\
-├── config\sync_config.json      账号凭据，AES-GCM 加密，密钥绑本机
-├── config\app_settings.json     导出路径、并发数、请求间隔、主题、自定义数据目录
-├── data\notes.db                本地笔记与文件夹索引
-├── data\images\                 去重后的原图缓存
-└── webview2_cache\              网页登录窗口的缓存
+├── config\sync_config.json      登录凭据（AES-256-GCM 加密，密钥绑定当前设备）
+├── config\app_settings.json     界面主题、排序偏好、并发与导出配置
+├── config\folder_lock.json      文件夹隐私锁（随机盐 + 多轮 SHA-256 摘要，不存明文）
+├── data\notes.db                本地 SQLite 笔记与文件夹索引
+├── data\images\                 按内容哈希去重的原图缓存
+└── webview2_cache\              内置登录窗口缓存
 ```
 
-设置里可以整体迁到别的盘。换机器后要重新登录，因为解密密钥跟本机绑定，不是登录失效。
+---
 
-## 自己编译
+## 详细文档与仓库结构
+
+各模块的完整教程与技术原理已拆分为独立文档，不再堆砌在主页：
+
+- [桌面客户端详细说明](desktop/README.md) — 界面交互、导出规格与接口自检
+- [浏览器扩展使用说明](docs/使用说明.md) — Chrome / Edge 扩展安装、防风控配置与常见问题
+- [Root 直读导出教程](docs/使用说明-root.md) — ADB 拉取、脚本参数与 HTML 归档说明
+- [私密笔记加密原理](docs/原理-私密笔记加密.md) — AES-256-CBC 参数实测、IV 推导与安全性分析
+- [版本更新日志](CHANGELOG.md) — `v1.0.0` 至最新版本的完整变更记录
+
+<details>
+<summary>仓库目录与源码编译说明（面向开发者）</summary>
+
+```text
+├── desktop/            桌面客户端（Go + Wails v2 + 单文件前端）
+│   ├── internal/minote/   云端同步、SQLite 索引、解密、渲染与导出
+│   ├── internal/weblogin/ WebView2 网页登录接管
+│   └── frontend/dist/     三栏工作台界面
+├── manifest.json 等    Chrome / Edge 扩展（Manifest V3）
+├── root/               Root 直读手机 note.db 的 Python 脚本
+└── docs/               使用指南、加密原理与截图资源
+```
+
+**从源码编译桌面端**（需 Go 1.26+、Wails CLI v2、Windows WebView2 运行时）：
 
 ```bash
 cd desktop
+go test ./...
 wails build -clean -ldflags="-s -w"
 ```
 
-需要 Go 1.26+、Wails CLI v2、WebView2 运行时（Win10/11 自带）。产物在 `desktop/build/bin/MiNotesOffline_v1.13.9.exe`。
+输出产物位于 `desktop/build/bin/`；登录通道连通性自检可执行 `MiNotesOffline_v1.13.9.exe --probe-qr`。
 
-想确认登录通道通不通，跑这行的无窗口自检（只发 HTTP，不弹界面）：
-
-```bash
-MiNotesOffline_v1.13.9.exe --probe-qr
-```
-
-它会先向账号服务要一次官方回调参数，再申请二维码，打出 callback、二维码地址、图片字节数与结果；出现 `10025 Callback连接不合法` 会原样报出来。
+</details>
 
 ---
 
-# 方式二：浏览器扩展
+## 免责声明与许可
 
-## ✨ 功能特性
-
-- ✅ **批量导出**：支持一次性导出多个文件夹的笔记
-- ✅ **Markdown 格式**：导出为标准 Markdown 格式，便于 Obsidian 等笔记软件使用
-- ✅ **图片自动下载**：自动识别并下载笔记中的图片到本地
-- ✅ **图片并发下载**：默认 4 并发 + 去重，同一张图只抓一次，比逐张串行快数倍
-- ✅ **断点续传**：已导出的笔记记在本地，中断或重跑时直接跳过，不会重复下载图片
-- ✅ **云端清单核对**：用接口读取真实条数与修改时间，条数当进度分母，导出后逐夹核对有没有漏抓
-- ✅ **改动检测**：小米笔记里改了内容，下次导出会自动重抓该文件夹，不会被断点续传跳过
-- ✅ **自定义输出目录**：可指定下载到「下载目录」下的任意子目录
-- ✅ **打包导出**：可把每个文件夹的 md + json + 图片合成一个 zip，只下载一次
-- ✅ **文件夹选择**：可选择性导出特定文件夹的笔记
-- ✅ **暂停/继续**：支持导出过程中的暂停和继续
-- ✅ **智能防爬虫**：可配置延迟和批量处理，避免被反爬虫检测
-- ✅ **进度实时显示**：实时显示导出进度和日志
-- ✅ **自动年份补充**：为当年的笔记自动补充完整年份信息
-- ✅ **原生侧边栏**：使用 Chrome 原生侧边栏，界面更美观
-
-## 📦 安装方法
-
-### 1. 下载项目
-
-克隆或下载此仓库到本地：
-
-```bash
-git clone https://github.com/Horizen5/mi-notes-exporter.git
-```
-
-或者直接下载 ZIP 并解压。
-
-### 2. 安装到 Chrome 浏览器
-
-1. 打开 Chrome 浏览器，访问 `chrome://extensions/`
-2. 开启右上角的「开发者模式」开关
-3. 点击「加载已解压的扩展程序」按钮
-4. 选择刚才下载的项目文件夹
-5. 确认安装成功，你会在扩展列表中看到「小米笔记导出工具」
-
-### 3. 浏览器兼容性
-
-本扩展支持所有基于 Chromium 的浏览器：
-- Chrome 90+
-- Edge 90+
-- Brave
-- Opera
-- Vivaldi
-
-## 🚀 使用方法
-
-### 1. 登录小米云服务
-
-1. 访问 [小米云服务 - 笔记](https://i.mi.com/note/h5)
-2. 登录你的小米账号
-3. 确保可以正常看到你的笔记列表
-
-### 2. 打开扩展侧边栏
-
-1. 点击浏览器工具栏中的扩展图标
-2. 或点击地址栏右侧的「小米笔记导出工具」图标
-3. 侧边栏会自动打开
-
-### 3. 配置导出选项
-
-在侧边栏中可以配置以下选项：
-
-#### 文件夹选择
-- 点击「刷新文件夹列表」获取当前所有文件夹
-- 勾选你需要导出的文件夹
-- 支持「全选/取消全选」
-
-#### 导出设置
-- **导出类型**：
-  - 完整导出（含图片）：导出笔记内容并下载所有图片
-  - 纯文本导出：只导出文字内容，不下载图片
-- **图片文件夹名称**：设置保存图片的文件夹名称（默认为 `images`）
-
-#### 反爬虫设置（建议保持默认）
-- **最小延迟**：每次操作之间的最小等待时间（毫秒），默认 1000ms
-- **最大延迟**：每次操作之间的最大等待时间（毫秒），默认 3000ms
-- **批量大小**：每处理多少条笔记后强制休息，默认 30 条
-- **批量休息**：强制休息的时间（毫秒），默认 15000ms
-
-### 4. 开始导出
-
-1. 确认所有设置无误后，点击「开始导出」按钮
-2. 扩展会自动：
-   - 逐个打开选中的文件夹
-   - 逐条提取笔记内容
-   - 下载笔记中的图片
-   - 保存为 Markdown 文件和 JSON 文件
-3. 在导出过程中可以：
-   - 点击「暂停」暂停导出
-   - 点击「继续」继续导出
-   - 点击「停止」结束导出（已处理的笔记会保存）
-
-### 5. 查看导出结果
-
-导出的文件会自动保存到浏览器的默认下载目录；如果设置了「输出目录」（例如 `小米笔记/2026`），则会保存到该子目录下。
-
-打包方式默认是 zip，每个文件夹一个压缩包，文件名就是文件夹名：
-
-```
-下载目录/
-├── 私密笔记.zip              # 默认：md + json + images/ 合成一个包
-├── 工作.zip
-└── ...
-```
-
-包内结构：
-
-```
-私密笔记.zip
-├── 私密笔记.md
-├── mi_note_私密笔记.json
-└── images/
-    ├── 私密笔记_260101_ab12cd34_1.jpg
-    └── ...
-```
-
-### 笔记标题怎么来的
-
-每条笔记的标题取自小米笔记列表里那一行文字，但你**没写标题**时，那行其实是正文开头的预览。所以导出时按「正文是否以这行文字开头」区分：
-
-- 真标题 → `## 关于爱情`
-- 没写标题 → 按「标题样式」设置渲染，默认是一行浅灰的「无标题」占位（`## <span style="color:#9aa3af">无标题</span>`，Obsidian / Typora 里显示为灰色小字）
-
-标题样式的另外三档是「留一个空标题」（`##`）、「普通文字「无标题」」、「不输出标题行」。
-
-切到「逐个文件」后是散文件，可以直接放进 Obsidian：
-
-```
-下载目录/
-├── 文件夹名1.md              # Markdown 格式的笔记文件
-├── 文件夹名2.md
-├── mi_note_文件夹名1.json    # 原始 JSON 数据
-├── mi_note_文件夹名2.json
-└── images/                   # 图片文件夹
-    ├── 文件夹_YYMMDD_NoteID_1.jpg
-    ├── 文件夹_YYMMDD_NoteID_2.jpg
-    └── ...
-```
-
-## 📄 导出文件说明
-
-### Markdown 文件结构
-
-每个文件夹生成一个独立的 Markdown 文件，格式如下：
-
-```markdown
-# 小米笔记导出 - 文件夹名
-
-导出时间: 2026-05-08 14:30:00
-笔记数量: 15
-
-> 请将下载的图片放入 images 文件夹
-
----
-
-## 笔记标题1
-
-> 创建时间: 2026年3月15日
-
-笔记内容...
-
-![图片描述](./images/xxx.jpg)
-
----
-
-## 笔记标题2
-
-> 创建时间: 2026年3月16日
-
-笔记内容...
-
----
-```
-
-### 图片命名规则
-
-图片文件命名格式：`文件夹名_YYMMDD_NoteID哈希8位_序号.jpg`
-
-例如：`工作_260315_ABCD_1.jpg`
-
-## ❓ 常见问题
-
-### Q: 下载出来的文件叫「下载.zip」而不是文件夹名？
-
-**A:** 不是导出逻辑的问题，是 Chrome 的一个老规则：`chrome.downloads.download()` 传的 `filename`，只要浏览器里存在任何一个注册了 `downloads.onDeterminingFilename` 监听的扩展（IDM、Chrono、各类下载管理器都注册），就会被整体忽略，文件改由 URL 反推命名，data: URL 反推出来就是「下载.zip」。
-
-v1.11.4 之后本扩展自己也注册了这个监听，会重新把「私密笔记.zip」这样的名字建议回去。如果还被改写，侧边栏日志会写明实际名字和被改写的原因，此时临时禁用那个下载管理器类扩展再导出即可。
-
-### Q: 导出过程中页面卡住不动怎么办？
-
-**A:** 请尝试以下方法：
-1. 确保小米云服务页面保持在前台
-2. 不要最小化浏览器窗口
-3. 适当增加延迟时间设置
-4. 如果卡住超过 30 秒，可以尝试暂停后继续
-
-### Q: 有些图片下载失败怎么办？
-
-**A:** 图片下载失败的常见原因：
-1. 网络不稳定 - 检查网络连接
-2. 图片已被删除 - 笔记中的图片可能已失效
-3. 小米云服务限制 - 尝试增加延迟时间
-4. 登录状态失效 - 重新登录小米云服务
-
-### Q: 如何避免被反爬虫检测？
-
-**A:** 建议配置：
-- 增加最小/最大延迟时间
-- 减小批量大小
-- 增加批量休息时间
-- 避免在短时间内多次导出
-
-### Q: 导出中断后可以继续吗？
-
-**A:** 可以。v1.10.0 起支持断点续传：每条笔记导出成功后会把结果记在本地（`chrome.storage.local` 的 `miNotesCache`），下次运行时命中记录的笔记直接复用，不再点开、不再下载图片。
-
-- 想强制全部重导：设置页关闭「断点续传」，或点「清除断点记录」
-- 改了内容的笔记不会被漏掉：v1.11.0 起会比对云端 `modifyDate` 与上次导出时间，发现更新的文件夹自动强制重抓，日志里会写明
-- 打包（zip）模式下不启用断点续传，因为图片只存在于当次内存中，跳过后压缩包会缺图
-
-### Q: 「云端清单」是什么？关掉会怎样？
-
-**A:** 它是一次只读的清单请求，拿回文件夹列表、每个文件夹的真实条数、每条笔记的修改时间与正文摘要。**正文仍然从页面 DOM 取**，所以 Markdown 转换结果和以前完全一样。
-
-关掉它会失去三样东西：进度条的分母退回解析页面那句「共 N 条笔记」（改版就没了）、改了内容不会被检测到、导出后没有漏单核对。
-
-接口不通（未登录、超时、小米改接口结构）时会自动退回页面解析，不影响导出。设置页的「测试接口」按钮可以单独验证它通不通。
-
-### Q: 为什么有些笔记没有标题？
-
-**A:** 小米笔记中有些笔记可能没有设置标题，导出时会显示为「无标题」。
-
-### Q: 可以在其他浏览器使用吗？
-
-**A:** 可以！所有基于 Chromium 的浏览器（Edge、Brave、Opera 等）都支持，安装方法相同。
-
-## ⚙️ 配置建议
-
-### 保守配置（推荐）
-
-```
-最小延迟: 1500ms
-最大延迟: 3000ms
-批量大小: 20
-批量休息: 20000ms
-```
-
-### 快速配置（有风险）
-
-```
-最小延迟: 500ms
-最大延迟: 1000ms
-批量大小: 50
-批量休息: 10000ms
-```
-
-注意：快速配置可能导致被小米云服务限制访问，请谨慎使用。
-
-# 方式三：Root 全量导出
-
-不经过云端，直接从手机本地数据库导出。数据库、图片、密钥一次全拿到，私密笔记也能解成明文。
-
-完整说明见 [docs/使用说明-root.md](docs/使用说明-root.md)。
-
-## 为什么必须 root
-
-`/data/data/com.miui.notes` 是 `drwx------`，owner 是便签应用自己的 uid（实测 `u0_a237`），adb shell 跑在 `uid=2000`，进不去；`run-as` 也不行，因为小米便签不是 debuggable 版本；`adb backup` 在 Android 12 之后基本失效。只有 root 能直接读。
-
-## 三步走
-
-```bash
-cd root
-pip install -r requirements.txt
-
-python pull.py                 # 1. root 打包 + adb pull + 解包（约 20 秒 / 270 MB）
-python decrypt.py --sample 5   # 2. 看看私密笔记解出来对不对（可选）
-python export.py               # 3. 导出 HTML + Markdown
-```
-
-产物：
-
-```
-root/便签导出/
-├── index.html          左栏分类 + 搜索，图片内联，双击就开
-├── 图片总览.html        359 张图铺成网格，核对有没有缺
-├── index.md            按分类分组的索引
-├── 2017-11-25_323.md   一条便签一个文件，带 front-matter
-└── images/             原图，sha1 命名 + 正确扩展名
-```
-
-`index.html` 支持 `?cat=-4` 直接打开某个分类，图片是相对路径，整个文件夹丢进 Obsidian 也能直接看。
-
-## 脚本参数
-
-| 脚本 | 参数 | 说明 |
-|---|---|---|
-| `pull.py` | `--out` `--serial` `--adb` `--package` | 默认包名 `com.miui.notes`，默认输出 `./dump` |
-| `decrypt.py` | `--sample N` `--txt F` `--write` `--guess-iv` `--iv HEX` | `--write` 生成 `note.decrypted.db` |
-| `export.py` | `--dump` `--out` `--preview` `--no-secret` | 自动找 `files/miui_notes_secret_*` |
-
-## 私密笔记
-
-库里 26 条私密笔记是 AES-256-CBC 密文，密钥就是 `files/miui_notes_secret_2` 那 32 字节，IV 是固定常量，`export.py` 自动解密后当普通便签渲染。
-
-**你输的那个隐私密码跟密文没有关系** —— 它只由系统校验，决定界面能不能进这个文件夹。
-
-### 加密链路
-
-**① 写库时加密** —— 这一步决定了密文长什么样：
-
-```mermaid
-flowchart LR
-    K["32 字节密钥<br/>files/miui_notes_secret_2"] -. 作为 key .-> B
-    A["明文<br/>一行行 XML"] --> B
-    V["IV 固定常量<br/>fc9710a0…4280face"] -. 作为 IV .-> B
-    B["AES-256-CBC<br/>PKCS7 填充"] --> C["Base64<br/>带换行的长串"] --> D[("note.db<br/>content 字段")]
-    classDef soft fill:transparent,stroke-dasharray:4 3
-    class K,V soft
-```
-
-**② 打开文件夹** —— 只走界面门禁，全程不碰密文：
-
-```mermaid
-flowchart LR
-    P["输入隐私密码<br/>手机端"] --> Q["系统校验通过<br/>MIUI / HyperOS 隐私保护"] --> R["私密笔记可见<br/>仅界面放行"]
-```
-
-密钥文件和密文放在同一个目录里，所以密码输错也不影响把正文算出来。
-
-详细的参数、IV 推导过程和「为什么说不用密码」的三条证据，见 [docs/原理-私密笔记加密.md](docs/原理-私密笔记加密.md)。
-
-## 🔧 技术细节
-
-### 扩展架构
-
-- **Manifest V3**：使用最新的 Chrome 扩展规范
-- **Content Script**：运行在小米云页面中，负责抓取笔记
-- **Background Service Worker**：处理文件下载等后台任务
-- **Side Panel**：使用 Chrome 原生侧边栏提供用户界面
-
-### 数据安全
-
-- 所有数据处理都在本地浏览器中进行
-- 不上传任何数据到第三方服务器
-- 只需要访问小米云服务（i.mi.com）的权限
-- 使用 Chrome Storage API 保存配置和进度
-
-### 文件命名过滤
-
-自动过滤文件名中的特殊字符：
-- `[ ] 【 】 ( ) （ ）` 等括号和空格会被移除
-- `\ / : * ? " < > |` 等非法字符会被替换为 `_`
-
-### 数据库结构（方式三）
-
-`note.db` 只有两张有用的表：
-
-- **`note`** — 一条记录一行，`type=0` 是真便签（750 条），`type=1` 是 19 个文件夹的实体行（`subject` 是文件夹名），`type=2` 是系统分类占位行（`_id=0` 未分类 233、`-4` 私密 26、`-3` 回收站）。便签靠 `parent_id` 挂到文件夹的 `_id` 上
-- **`data`** — 正文和图片行，靠 `mime_type` 区分：`vnd.android.cursor.item/text_note` 是正文，`image/jpeg` / `image/png` 是图片（`content` 是文件名 sha1）
-
-几个容易踩的点：`title` 只有 149/780 条有值（手机上看着像标题的其实是正文首行）；`has_attachment` 全为 0，判断有没有图只能查 `data` 表；`note_text_count` 不可信；文件夹排序不在 `sort` 字段（全是 0），而是 `subject` 升序。
-
-### 正文格式
-
-正文有新旧两代，同一条笔记里会混着用：
-
-- 旧：纯文本行，图片单独一行 `☺ <40位sha1>`
-- 新：XML 行，`<text indent="N">`、`<center>`、`<right>`、`<b>` `<u>` `<i>`、`<size>`、`<img fileid="sha1"/>`、`<input type="checkbox"/>`、`<hr/>`、`<background color="#RRGGBBAA">`
-
-两代的图片都指向 `files/attachment/` 里同名的文件，`export.py` 会统一归一化后按位置内联。
-
-## 📋 更新日志
-
-### v1.13.9
-- 左栏普通文件夹支持右键加锁，设置页统一管理密码：解一个即全解，重启全部上锁
-- 加锁文件夹在解锁前不进列表、不进搜索、不进导出，后端逐入口拦截
-- 修复「打开目录」点了没反应，以及取消目录选择框报 `shellItem is nil`
-
-### v1.13.8
-- 正文里的 http(s):// 与 www. 网址自动识别，中文粘连、版本号与文件名不会误判
-- Ctrl + 左键或右键菜单交给系统默认浏览器打开，站内不导航
-
-### v1.13.7
-- 同步期间滚动、阅读、搜索时冻结第二栏，顶部提示条攒变化，读数不再被顶走
-- 阅读器图片支持点击放大，Esc 或点遮罩关闭
-- 图片索引改为按需加载，补三个列表排序索引，停止同步立即响应
-
-### v1.13.4 – v1.13.6
-- 中栏支持按修改时间 / 创建时间正倒序切换
-- 图文改为同一事务入库，图片走原图接口并优先补全缺图
-- 左栏改用事件委托，同步过程中点击不再失效
-- 仓库只留原创图标，本地自用构建临时套官方图标
-
-### v1.13.3
-- 全窗默认禁止划选与右键菜单，只有阅读器正文和输入框可以选中、粘贴，拖拽一律拦掉，去掉网页套壳感
-- passToken 续期补齐预刷新：票龄过 12 分钟先换票，批量同步途中也不再等 401；续期失败分清「真过期」与「断网 / 限流」
-- 标题与摘要里的 `☺ <fileId><0/>< />` 图片占位符全部清成 `[图片]`，列表不再露原始串
-- 图片按 fileId 落盘到 `data\images\`，阅读器走 `/api/images/` 读本地原图，断网也能看
-- 阅读器标题与正文合并成一个滚动容器；无 subject 的笔记标题最多 36 字、最多两行
-- 设置弹窗移除重复的主题切换，只保留顶栏那一个入口
-
-### v1.13.2
-- 账号菜单按三态分流：未登录或已过期时点胶囊直接进登录视图，不再先甩一个「同步面板」让人先退出登录
-- 过期后同步面板的主按钮变成「重新登录」，避免在失效状态下发无效请求
-- 接口返回 401 先用本地 passToken 静默续期并重试一次，只有 passToken 也换不出票才提示重新登录
-- 真实昵称与头像改走 `usersCard` 接口，右上角胶囊显示昵称与头像，不再是「用户 8816」
-- 弹窗提示条只显示中文短句，HTTP 状态码、响应体与接口地址一律只进「实时同步日志」
-
-### v1.13.1
-- 修复云端清单解析：id / folderId 统一按字符串归一，`notes` / `items` 等字段别名也认；正文接口返回空时改为先落元数据，不再出现「文件夹有了、笔记 0 条」
-- 同步改成逐条入库 + 实时推送，左栏计数与中栏卡片边同步边长出来
-- 新增拉取范围（默认最新 10 条 / 30 条 / 指定文件夹 / 全量）与「停止同步」，启动只验票不自动拉取
-- 右上角胶囊显示真实昵称与头像（本机缓存），点击打开账号与同步面板
-
-### v1.13.0
-- 新增方式一：Go + Wails 独立桌面客户端 `MiNotes Offline`，扫码与网页双模登录、本地 SQLite 检索、原生目录批量导出、私密笔记解密
-- README 重构为三种使用方式的对比与下载入口
-
-### v1.9.4
-- 优化了笔记提取的稳定性
-- 改进了图片下载机制
-- 添加了扫尾回旋功能，减少漏单
-- 优化了碰撞检测算法
-- 改进了登录状态保持
-
-### v1.0.0
-- 初始版本发布
-- 支持基本的笔记导出功能
-- 实现图片下载功能
-- 添加文件夹选择
-- 实现反爬虫设置
-
-## 📧 反馈与支持
-
-如果你遇到问题或有建议，欢迎：
-- 在 [GitHub Issues](https://github.com/Horizen5/mi-notes-exporter/issues) 中反馈
-- 查看浏览器控制台（F12）的错误信息
-- 检查扩展侧边栏的日志输出
-
-## 🔒 隐私声明
-
-- 三种方式都在本地运行，不上传任何数据到第三方服务器
-- 桌面客户端只把笔记和图片存在本机数据目录，凭据加密后也留在本机
-- 扩展把笔记写到你选择的下载目录，root 脚本写在 `root/便签导出/`
-- 不收集任何用户信息或使用统计数据
-- 联网只发生在读取你自己的小米笔记这一步
-
-## ⚠️ 免责声明
-
-本工具为非官方开源项目，与小米公司无关联。仅供个人备份自己的小米笔记使用，请勿用于商业用途或侵犯他人隐私。使用本工具产生的一切后果由使用者自行承担。
-
-## 📄 许可证
-
-MIT License
-
----
-
-**提示**：使用前请确保你已备份重要数据，以防万一！
-
----
-
-⭐ 如果这个工具对你有帮助，请给个 Star！
+本项目基于 [MIT License](LICENSE) 开源，仅用于个人备份与离线管理自己的小米笔记。使用前建议妥善保留原始云端或手机备份，因使用本工具产生的风险由使用者自行承担。
