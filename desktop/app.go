@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +20,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const appVersion = "1.13.7"
+const appVersion = "1.13.8"
 
 // App 是绑定给前端的主对象。所有导出方法都会变成 window.go.main.App.*。
 type App struct {
@@ -841,6 +842,36 @@ func (a *App) RevealDir(path string) {
 		path = a.layout.Root
 	}
 	openFolder(path)
+}
+
+// OpenExternalURL 仅允许 http/https 协议，防止恶意协议注入，并交由系统默认浏览器打开。
+// 正文里的链接跑在 WebView 里，任何情况下都不该让它在应用窗口内导航；
+// 白名单两道：协议只认 http/https，且必须带 host（"http:///x" 这类没有主机的也算无效）。
+func (a *App) OpenExternalURL(rawURL string) error {
+	target, err := normalizeExternalURL(rawURL)
+	if err != nil {
+		return err
+	}
+	if a.ctx != nil {
+		runtime.BrowserOpenURL(a.ctx, target)
+		return nil
+	}
+	return execCommand("rundll32.exe", "url.dll,FileProtocolHandler", target).Start()
+}
+
+// normalizeExternalURL 是 OpenExternalURL 的校验部分，单独拆出来是为了能在测试里
+// 只验白名单、不真的拉起浏览器（测试进程一旦真开浏览器就失控了）。
+func normalizeExternalURL(rawURL string) (string, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return "", errors.New("无效的网址")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", errors.New("仅支持打开 http 或 https 链接")
+	}
+	return u.String(), nil
 }
 
 // ---------- 导出 ----------
