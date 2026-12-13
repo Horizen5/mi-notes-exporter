@@ -67,7 +67,7 @@
   const mockSortOrder = qs.get("order") === "asc" ? "asc" : "desc";
 
   const bootstrap = () => ({
-    version: "1.13.6",
+    version: "1.13.7",
     stats: { notes: 128, private: 6, folders: 4, images: 87, lastSync: Math.floor((now - 7200e3) / 1000), dbBytes: 2457600, localOnly: 6 },
     session: liveSession(),
     settings: { exportDir: "D:\\Obsidian\\inbox", concurrency: 4, throttleMs: 120, imageFolder: "images", theme: "light", titleStyle: "placeholder", customDataDir: "", lastExportMode: "merge", lastExportAt: 0, syncRange: "latest10", syncFolder: "", sortBy: mockSortBy, sortOrder: mockSortOrder },

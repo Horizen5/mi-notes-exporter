@@ -153,6 +153,9 @@ html[data-theme="dark"] .account.online{border-color:rgba(46,204,113,.42);backgr
 .listMeta{display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--mut);font-size:11.5px}
 .listMeta #listCount{white-space:nowrap;flex:0 0 auto}
 .listMeta #listHint{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+/* 同步冻结期间顶出来的一条提示：列表暂时不跟着新笔记跳动，用户主动点了才刷 */
+.listSyncBar{margin-top:8px;width:100%;height:28px;border-radius:8px;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent-ink);font-size:12px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:6px}
+.listSyncBar:hover{filter:brightness(.97)}
 /* 排序切换：两个小按钮拼成一个控件，高度 22px，不占第二栏纵向空间 */
 .sortCtl{display:inline-flex;align-items:center;gap:1px;padding:2px;flex:0 0 auto;
   border:1px solid var(--line);border-radius:8px;background:var(--panel-2)}
@@ -210,7 +213,7 @@ html[data-theme="dark"] .readHead{background:transparent}
 .doc p.gap{margin:0;height:.55em}
 .doc strong{color:var(--ink)}
 .doc hr{border:none;border-top:1px solid var(--line);margin:16px 0}
-.doc img.att{max-width:100%;height:auto;border-radius:10px;margin:10px 0;display:block;border:1px solid var(--line)}
+.doc img.att{max-width:100%;height:auto;border-radius:10px;margin:10px 0;display:block;border:1px solid var(--line);cursor:zoom-in}
 /* 正文内嵌原图：纯图片笔记（标题就是「[图片]」）也要撑满阅读器宽度 */
 .doc img.note-inline-img{max-width:100%;height:auto;border-radius:8px;margin:12px 0;display:block}
 .doc p.img-miss{color:var(--mut);font-size:12.5px;border:1px dashed var(--line);border-radius:8px;padding:8px 10px;margin:10px 0;word-break:break-all}
@@ -218,6 +221,14 @@ html[data-theme="dark"] .readHead{background:transparent}
 .doc .cb.on{color:var(--ok)}
 .doc .miss,.doc .empty{color:var(--warn);font-size:13px}
 .doc blockquote{margin:10px 0;padding:8px 12px;border-left:2px solid var(--accent);background:var(--accent-soft);border-radius:0 8px 8px 0;color:var(--ink-2)}
+
+/* ---------- 图片预览 ----------
+   点正文里的图放大看原图。用同一个 src，不做额外请求：
+   浏览器缓存已经解过码，再画一次很快，清晰度也是原图。 */
+.lightbox{position:fixed;inset:0;z-index:120;background:rgba(10,12,16,.9);cursor:zoom-out;
+  display:flex;align-items:center;justify-content:center;padding:16px;animation:fade .14s ease}
+.lightbox img{max-width:92vw;max-height:92vh;object-fit:contain;border-radius:6px;
+  box-shadow:0 16px 56px rgba(0,0,0,.5);cursor:default}
 
 /* ---------- 弹窗 ---------- */
 .overlay{position:fixed;inset:0;background:rgba(12,14,18,.36);backdrop-filter:blur(3px);z-index:80;
@@ -407,7 +418,7 @@ html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);backgroun
         </svg>
       </span>
       <span>MiNotes Offline</span>
-      <span class="ver">v1.13.6</span>
+      <span class="ver">v1.13.7</span>
     </div>
     <div class="spacer"></div>
     <div class="ctls">
@@ -472,6 +483,7 @@ html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);backgroun
             <button id="sortOrder" title="切换排序方向"></button>
           </div>
         </div>
+        <button class="listSyncBar" id="listSyncBar" hidden></button>
       </div>
       <div class="cards" id="cards"></div>
     </section>
@@ -505,6 +517,9 @@ html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);backgroun
     </section>
   </main>
 </div>
+
+<!-- 图片放大预览：点遮罩或按 Esc 关闭 -->
+<div class="lightbox" id="lightbox" hidden><img id="lightboxImg" alt=""></div>
 
 <!-- 登录 -->
 <div class="overlay" id="mdLogin" hidden>
@@ -636,7 +651,7 @@ html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);backgroun
         </div>
       </div>
       <div class="result" style="margin-top:4px">
-        <b>MiNotes Offline v1.13.6</b> · MIT License · 非官方开源工具<br>
+        <b>MiNotes Offline v1.13.7</b> · MIT License · 非官方开源工具<br>
         云端只读同步；私密笔记解密全部在本机完成。
       </div>
     </div>
@@ -781,6 +796,11 @@ const state = {
   progress: null,
   selection: { dir: "", mode: "merge", folders: new Set(), images: true, frontmatter: false },
   busy: { sync: false, qr: false, export: false, import: false },
+  // 同步期间第二栏的冻结状态：列表里有几条变化还没刷，用户是不是正按着鼠标。
+  // 用户正在浏览（滚动、按住、读着某篇、搜索中）时列表绝不重建，
+  // 只把新变化数攒起来，等他空下来或主动点提示条再刷。
+  pendingListCount: 0,
+  listPointerDown: false,
 };
 
 const ICONS = {
@@ -928,6 +948,8 @@ function setSyncBusy(on) {
     const p = $("#accProg");
     if (p) p.textContent = "";
   }
+  // 同步结束那一刻提示条必须收起来，它只在「同步中」有意义
+  updateListSyncBar();
 }
 
 const isExpired = () => !!(state.session && state.session.loggedIn && state.session.expired);
@@ -1050,6 +1072,10 @@ function syncFolderView() {
 async function selectFolder(id) {
   state.folder = id;
   state.note = null;
+  // 主动换列表：攒下的新变化作废，并回到列表顶部
+  resetListPending();
+  const wrap = $("#cards");
+  if (wrap) wrap.scrollTop = 0;
   syncFolderView();
   await loadNotes();
   $("#readHead").hidden = true;
@@ -1058,6 +1084,35 @@ async function selectFolder(id) {
 }
 
 /* ---------- 中栏 ---------- */
+// 同步时列表要不要冻结：用户在滚动、按住鼠标、正读某篇、正在搜索，
+// 这几种情况重绘列表都是打断。JS 无法区分「人滚的」和「程序滚的」，
+// 但只要有非零 scrollTop 就当他正在看列表中间，别动。
+function isListLocked() {
+  const wrap = $("#cards");
+  if (state.listPointerDown) return true;
+  if (wrap && wrap.scrollTop > 20) return true;
+  if (state.note && state.note.note) return true;
+  if (state.query.trim() !== "") return true;
+  return false;
+}
+
+function updateListSyncBar() {
+  const bar = $("#listSyncBar");
+  if (!bar) return;
+  if (!state.busy.sync || state.pendingListCount <= 0) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  bar.textContent = `同步中，当前列表有 ${state.pendingListCount} 条新变化 · 点击刷新`;
+}
+
+// 用户主动换了列表（切文件夹、搜索、改排序），攒下的变化就没意义了
+function resetListPending() {
+  state.pendingListCount = 0;
+  updateListSyncBar();
+}
+
 // 卡片列表同样按「内容签名」决定要不要重建。同步时列表本来就会变，
 // 但重建只在签名真的变了时发生；点击用事件委托，重建也不会吞掉。
 let cardsSig = "";
@@ -1073,11 +1128,20 @@ function renderCards(force) {
     ? "结果过多，用搜索缩小范围"
     : state.query ? "标题 + 正文" : "本地优先，断网可读";
   if (!list.length) {
-    wrap.innerHTML = `<div class="empty"><div class="box">
-      <div class="art">${ico("list")}</div>
-      <h3>${state.query ? "没有匹配的笔记" : "这里还没有笔记"}</h3>
-      <p>${state.query ? "换个关键词，或清空搜索框看全部。" : "点右上角「同步」从云端拉取，或在左栏导入本地 note.db。"}</p>
-    </div></div>`;
+    // 私密文件夹空了不是「没笔记」，是云端接口本来就不给：把原因说清楚，
+    // 否则用户会一直点同步等一个永远不会来的结果。
+    const privEmpty = state.folder === "-4" && !state.query;
+    wrap.innerHTML = privEmpty
+      ? `<div class="empty"><div class="box">
+          <div class="art">${ico("lock")}</div>
+          <h3>云端暂未同步私密笔记</h3>
+          <p>小米云普通同步接口受二次验证限制，默认不返回私密笔记。若手机已 Root，可点左栏「导入」选择 note.db，或通过 ADB 自动本地解密。</p>
+        </div></div>`
+      : `<div class="empty"><div class="box">
+          <div class="art">${ico("list")}</div>
+          <h3>${state.query ? "没有匹配的笔记" : "这里还没有笔记"}</h3>
+          <p>${state.query ? "换个关键词，或清空搜索框看全部。" : "点右上角「同步」从云端拉取，或在左栏导入本地 note.db。"}</p>
+        </div></div>`;
     cardsSig = "";
     return;
   }
@@ -1088,6 +1152,31 @@ function renderCards(force) {
     return;
   }
   cardsSig = sig;
+  // 重建列表前先记一个锚点，重建后把它挪回原位。
+  // 不然同步插进来几条新笔记，用户正在看的那条会被顶下去，视线全乱。
+  const wrapRect = wrap.getBoundingClientRect();
+  let anchorId = "";
+  let anchorOffset = 0;
+  const curId = state.note && state.note.note ? state.note.note.id : "";
+  let anchorEl = curId ? wrap.querySelector(`.card[data-id="${CSS.escape(curId)}"]`) : null;
+  if (anchorEl) {
+    const r = anchorEl.getBoundingClientRect();
+    if (r.bottom >= wrapRect.top && r.top <= wrapRect.bottom) {
+      anchorId = curId;
+      anchorOffset = r.top - wrapRect.top;
+    }
+  }
+  // 没选中卡片就锚定当前视口里第一条可见的，至少保证「屏幕最上面那张」不动
+  if (!anchorId && wrap.scrollTop > 20) {
+    for (const el of wrap.querySelectorAll(".card")) {
+      const r = el.getBoundingClientRect();
+      if (r.bottom > wrapRect.top + 4) {
+        anchorId = el.dataset.id || "";
+        anchorOffset = r.top - wrapRect.top;
+        break;
+      }
+    }
+  }
   wrap.innerHTML = list.map((n) => {
     const title = (n.title && n.title !== "无标题") ? n.title : (n.snippet || "无标题");
     const snippet = n.snippet && n.snippet !== title ? n.snippet : "";
@@ -1105,6 +1194,15 @@ function renderCards(force) {
       </div>
     </button>`;
   }).join("");
+  // 锚点恢复：按新旧位置的差值补一次 scrollTop，视觉上那条卡片还在原处
+  if (anchorId) {
+    const nextEl = wrap.querySelector(`.card[data-id="${CSS.escape(anchorId)}"]`);
+    if (nextEl) {
+      const nowRect = wrap.getBoundingClientRect();
+      const delta = (nextEl.getBoundingClientRect().top - nowRect.top) - anchorOffset;
+      if (Math.abs(delta) > 1) wrap.scrollTop += delta;
+    }
+  }
 }
 
 function syncCardView() {
@@ -1152,7 +1250,17 @@ function scheduleFlush() {
 // 同步期间的流式刷新只重拉当前列表，不再每次全量 Bootstrap。
 // Bootstrap 要读统计、文件夹、会话、磁盘大小，280ms 一次会把 Wails IPC 堵住，
 // 左栏点击和搜索都会被拖慢。统计数字已经由 sync:note_synced 事件带着走。
+//
+// 关键：用户正在看列表时（滚动、按住、读笔记、搜索），这次刷新直接放弃，
+// 只把变化数交给提示条。否则每 280ms 一次重绘，上方插进新笔记就把
+// 用户正在点的卡片一路往下顶，点谁都不是谁。
 async function flushRealtime() {
+  if (state.busy.sync && isListLocked()) {
+    updateListSyncBar();
+    return; // 冻结第二栏，绝不打断用户当前浏览与点击
+  }
+  state.pendingListCount = 0;
+  updateListSyncBar();
   await loadNotes();
 }
 
@@ -1184,6 +1292,12 @@ function onNoteSynced(d) {
     // 出现了新文件夹（云端新建）：让下一次 renderFolders 重建一次，
     // 但不在事件回调里立即做，避免连续重建。
     folderSig = "";
+  }
+  // 列表被冻结时只攒计数：这条笔记落在当前列表里才算数，
+  // 别的文件夹的动静跟用户眼前这屏没关系。
+  if (isListLocked() && (state.folder === "all" || String(d.folderId) === state.folder)) {
+    state.pendingListCount++;
+    updateListSyncBar();
   }
   syncFolderView();
   scheduleFlush();
@@ -1277,10 +1391,27 @@ async function openNote(id) {
     $("#doc").innerHTML = v.html || '<p class="empty">（正文为空）</p>';
     // 标题和正文在同一个滚动容器里，复位只需要动 readBody
     $("#readBody").scrollTop = 0;
-    renderCards();
+    // 只是把选中态挪到这张卡片上，不必重建整个列表
+    syncCardView();
   } catch (e) {
     toast("打开笔记失败：" + human(e), "err");
   }
+}
+
+/* ---------- 图片预览 ---------- */
+function openLightbox(src) {
+  const box = $("#lightbox"), img = $("#lightboxImg");
+  if (!box || !img || !src) return;
+  img.src = src;
+  box.hidden = false;
+}
+
+function closeLightbox() {
+  const box = $("#lightbox"), img = $("#lightboxImg");
+  if (!box || box.hidden) return;
+  box.hidden = true;
+  // 卸掉 src，别让一张大图一直占着解码后的位图
+  img.removeAttribute("src");
 }
 
 async function copyMarkdown() {
@@ -1725,6 +1856,10 @@ async function toggleSort(kind) {
     renderSortCtl();
     return;
   }
+  // 换了排序，原来攒的变化和滚动位置都没意义：重抓列表并回到顶部
+  resetListPending();
+  const listWrap = $("#cards");
+  if (listWrap) listWrap.scrollTop = 0;
   await loadNotes();
 }
 
@@ -1744,6 +1879,24 @@ function bindEvents() {
     cardBox.onclick = (e) => {
       const el = e.target.closest(".card");
       if (el && cardBox.contains(el)) openNote(el.dataset.id);
+    };
+    // 按下的瞬间就冻结列表：从按下到抬起之间如果来一次重绘，
+    // 抬起的那个元素已经被换掉了，click 直接丢。
+    cardBox.addEventListener("pointerdown", () => { state.listPointerDown = true; });
+    const release = () => setTimeout(() => {
+      state.listPointerDown = false;
+      // 松手后如果同步已经结束、又有攒下的变化，补一次刷新
+      if (!state.busy.sync) updateListSyncBar();
+    }, 300);
+    cardBox.addEventListener("pointerup", release);
+    cardBox.addEventListener("pointercancel", release);
+    cardBox.addEventListener("pointerleave", release);
+  }
+  const syncBar = $("#listSyncBar");
+  if (syncBar) {
+    syncBar.onclick = async () => {
+      resetListPending();
+      await loadNotes();
     };
   }
   const sortField = $("#sortField");
@@ -1765,16 +1918,41 @@ function bindEvents() {
 
   $("#q").addEventListener("input", debounce((e) => {
     state.query = e.target.value;
+    resetListPending();
     loadNotes();
   }, 160));
-  $("#q").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; state.query = ""; loadNotes(); } });
+  $("#q").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.target.value = "";
+      state.query = "";
+      resetListPending();
+      loadNotes();
+    }
+  });
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#q").focus(); $("#q").select(); }
     if (e.key === "Escape") {
+      // 预览层盖在弹窗之上，先关它
+      const lb = $("#lightbox");
+      if (lb && !lb.hidden) { closeLightbox(); return; }
       const open = $$(".overlay").find((o) => !o.hidden);
       if (open) closeModal(open.id);
     }
   });
+  // 正文图片点击放大：事件委托，换笔记换了 img 节点也不用重绑
+  const docBox = $("#doc");
+  if (docBox) {
+    docBox.addEventListener("click", (e) => {
+      const img = e.target.closest("img.att");
+      if (img) openLightbox(img.getAttribute("src"));
+    });
+  }
+  const lbBox = $("#lightbox");
+  if (lbBox) {
+    // 只有点到遮罩才关，点在图上不关：用户可能想凑近看某块细节
+    lbBox.addEventListener("click", (e) => { if (e.target === lbBox) closeLightbox(); });
+    lbBox.querySelector("img").addEventListener("error", closeLightbox);
+  }
   $("#btnCopy").onclick = copyMarkdown;
 
   $$("#loginTabs button").forEach((b) => b.onclick = () => switchLoginTab(b.dataset.tab));
@@ -1910,6 +2088,9 @@ function bindBackendEvents() {
   });
   rt.EventsOn("sync:start", (d) => {
     setSyncBusy(true);
+    // 新一轮开始，上一轮攒的计数作废
+    state.pendingListCount = 0;
+    updateListSyncBar();
     pushLog("info", "同步开始" + (d && d.range ? " · " + scopeLabel(d.range) : ""));
   });
   rt.EventsOn("sync:progress", (d) => {
@@ -1918,6 +2099,10 @@ function bindBackendEvents() {
       $("#statSync").textContent = `补下载图片 ${d.done}/${d.total}`;
       const p = $("#accProg");
       if (p) p.textContent = d.message || `正在补下载缺失图片 ${d.done}/${d.total}`;
+    }
+    // 补图阶段后端会带上当前缓存总数，左下角那个数字边补边涨，不用等整轮结束
+    if (typeof d.images === "number") {
+      $("#statImages").textContent = d.images.toLocaleString();
     }
     if (d.phase === "notes" && d.total) {
       $("#statSync").textContent = `同步 ${d.done}/${d.total}`;
@@ -1933,6 +2118,9 @@ function bindBackendEvents() {
   });
   rt.EventsOn("sync:done", async (d) => {
     setSyncBusy(false);
+    // 同步收尾了，攒下的变化由下面的 refreshAll 一次性补上，提示条不必再挂
+    state.pendingListCount = 0;
+    updateListSyncBar();
     if (d && d.message) {
       pushLog(d.canceled ? "warn" : "ok", d.message);
     }
@@ -1941,6 +2129,8 @@ function bindBackendEvents() {
   });
   rt.EventsOn("sync:error", (d) => {
     setSyncBusy(false);
+    state.pendingListCount = 0;
+    updateListSyncBar();
     const msg = human(d && d.message, "同步没完成");
     pushLog("error", "同步失败：" + ((d && (d.detail || d.message)) || msg));
     toast("同步失败：" + msg, "err");
