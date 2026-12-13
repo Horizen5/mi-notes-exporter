@@ -77,7 +77,7 @@ func TestBodyToHTML(t *testing.T) {
 	if !strings.Contains(h, "&lt;不是标签&gt;") {
 		t.Errorf("HTML 未转义：%s", h)
 	}
-	if !strings.Contains(h, `/img/f1.jpg`) {
+	if !strings.Contains(h, `/api/images/f1.jpg`) {
 		t.Errorf("图片路径未指向本地缓存：%s", h)
 	}
 	if !strings.Contains(h, "☑") {

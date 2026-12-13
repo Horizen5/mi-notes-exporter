@@ -24,9 +24,15 @@ type Note struct {
 	Private    bool   `json:"private"`
 	Decrypted  bool   `json:"decrypted"`
 	ImageCount int    `json:"imageCount"`
-	Color      string `json:"color"`
-	Source     string `json:"source"` // cloud | localdb | adb
-	FetchedAt  int64  `json:"fetchedAt"`
+	// ImageRefs 是这条笔记「应该有」的全部图片 fileId，入库时一次算清写死。
+	// 之后判断图片齐没齐只看它，不用再从正文里猜，也不会因为正文改版漏图。
+	ImageRefs []string `json:"-"`
+	// ImagesComplete 表示这条笔记的图片已经全部落地（含「云端已失效」的占位记录）。
+	// 它是「这条笔记同步完了」的唯一标准：正文入库但这里是 false，下次同步必须重来。
+	ImagesComplete bool   `json:"imagesComplete"`
+	Color          string `json:"color"`
+	Source         string `json:"source"` // cloud | localdb | adb
+	FetchedAt      int64  `json:"fetchedAt"`
 }
 
 // NoteMeta 是列表用的轻量结构，不带正文。
@@ -54,6 +60,13 @@ type Folder struct {
 	System bool   `json:"system"`
 }
 
+// 图片记录状态。gone 表示云端确实已经没有这张图（404/410），
+// 留着这条记录是为了不再拿同一张死图反复撞接口。
+const (
+	ImageOK   = "ok"
+	ImageGone = "gone"
+)
+
 // Image 是图片缓存记录。
 type Image struct {
 	NoteID string `json:"noteId"`
@@ -62,6 +75,7 @@ type Image struct {
 	Ext    string `json:"ext"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
+	Status string `json:"status"`
 }
 
 // DB 封装本地索引库。
@@ -88,6 +102,8 @@ create table if not exists notes(
   private     integer not null default 0,
   decrypted   integer not null default 0,
   image_count integer not null default 0,
+  image_refs  text not null default '',
+  images_complete integer not null default 0,
   color       text not null default '',
   source      text not null default 'cloud',
   fetched_at  integer not null default 0
@@ -101,10 +117,58 @@ create table if not exists images(
   ext     text not null default '.jpg',
   size    integer not null default 0,
   sha256  text not null default '',
+  status  text not null default 'ok',
   primary key(note_id, file_id)
 );
 create table if not exists meta(k text primary key, v text not null default '');
 `
+
+// ensureColumns 给老库补列。1.13.4 及更早的库没有 image_refs / images_complete /
+// status 三列，直接 alter 加，已经存在就跳过（SQLite 没有 if not exists 写法）。
+func ensureColumns(s *sql.DB) error {
+	adds := [][3]string{
+		{"notes", "image_refs", "text not null default ''"},
+		{"notes", "images_complete", "integer not null default 0"},
+		{"images", "status", "text not null default 'ok'"},
+	}
+	for _, a := range adds {
+		if hasColumn(s, a[0], a[1]) {
+			continue
+		}
+		if _, err := s.Exec("alter table " + a[0] + " add column " + a[1] + " " + a[2]); err != nil {
+			if strings.Contains(err.Error(), "duplicate column") {
+				continue
+			}
+			return fmt.Errorf("升级本地库失败（%s.%s）: %w", a[0], a[1], err)
+		}
+	}
+	return nil
+}
+
+func hasColumn(s *sql.DB, table, name string) bool {
+	rows, err := s.Query("pragma table_info(" + table + ")")
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid     int
+			colName string
+			colType string
+			notNull int
+			dflt    any
+			pk      int
+		)
+		if err := rows.Scan(&cid, &colName, &colType, &notNull, &dflt, &pk); err != nil {
+			return false
+		}
+		if strings.EqualFold(colName, name) {
+			return true
+		}
+	}
+	return false
+}
 
 // OpenDB 打开（必要时创建）本地索引库。
 func OpenDB(path string) (*DB, error) {
@@ -119,6 +183,10 @@ func OpenDB(path string) (*DB, error) {
 	if _, err := s.Exec(schema); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("初始化本地库失败: %w", err)
+	}
+	if err := ensureColumns(s); err != nil {
+		s.Close()
+		return nil, err
 	}
 	return &DB{sql: s}, nil
 }
@@ -154,24 +222,49 @@ func (d *DB) UpsertNoteTx(n Note, imgs []Image) error {
 	}
 	defer tx.Rollback()
 
+	// 本地已经解密过的私密笔记不能被云端密文盖回去。
+	// 云端接口拿到的私密笔记正文仍是密文（或干脆没给正文），
+	// 直接覆盖会让用户手里唯一一份明文消失，而且 decrypted 位一丢，
+	// 下次还得重新导入手机库才能解。
+	var localPriv, localDec int
+	var localContent, localPlain string
+	switch err := tx.QueryRow(`select private, decrypted, content, plain from notes where id=?`, n.ID).
+		Scan(&localPriv, &localDec, &localContent, &localPlain); {
+	case err == nil:
+		if localPriv == 1 && localDec == 1 &&
+			(LooksEncrypted(n.Content) || strings.TrimSpace(n.Content) == "") {
+			n.Content = localContent
+			n.Plain = localPlain
+			n.Decrypted = true
+			n.Private = true
+		}
+	}
+
 	if _, err := tx.Exec(`insert into notes(
-		id,folder_id,title,snippet,content,plain,created_at,modified_at,private,decrypted,image_count,color,source,fetched_at)
-		values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		id,folder_id,title,snippet,content,plain,created_at,modified_at,private,decrypted,image_count,
+		image_refs,images_complete,color,source,fetched_at)
+		values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		on conflict(id) do update set
 			folder_id=excluded.folder_id, title=excluded.title, snippet=excluded.snippet,
 			content=excluded.content, plain=excluded.plain, created_at=excluded.created_at,
 			modified_at=excluded.modified_at, private=excluded.private, decrypted=excluded.decrypted,
-			image_count=excluded.image_count, color=excluded.color, source=excluded.source,
-			fetched_at=excluded.fetched_at`,
+			image_count=excluded.image_count, image_refs=excluded.image_refs,
+			images_complete=excluded.images_complete, color=excluded.color,
+			source=excluded.source, fetched_at=excluded.fetched_at`,
 		n.ID, n.FolderID, n.Title, n.Snippet, n.Content, n.Plain, n.CreatedAt, n.ModifiedAt,
-		boolInt(n.Private), boolInt(n.Decrypted), n.ImageCount, n.Color, n.Source, n.FetchedAt); err != nil {
+		boolInt(n.Private), boolInt(n.Decrypted), n.ImageCount,
+		joinRefs(n.ImageRefs), boolInt(n.ImagesComplete), n.Color, n.Source, n.FetchedAt); err != nil {
 		return fmt.Errorf("写入 notes 失败（id=%s, folder=%s）: %w", n.ID, n.FolderID, err)
 	}
 	for _, img := range imgs {
-		if _, err := tx.Exec(`insert into images(note_id,file_id,name,ext,size,sha256) values(?,?,?,?,?,?)
+		if img.Status == "" {
+			img.Status = ImageOK
+		}
+		if _, err := tx.Exec(`insert into images(note_id,file_id,name,ext,size,sha256,status)
+			values(?,?,?,?,?,?,?)
 			on conflict(note_id,file_id) do update set name=excluded.name, ext=excluded.ext,
-			size=excluded.size, sha256=excluded.sha256`,
-			img.NoteID, img.FileID, img.Name, img.Ext, img.Size, img.SHA256); err != nil {
+			size=excluded.size, sha256=excluded.sha256, status=excluded.status`,
+			img.NoteID, img.FileID, img.Name, img.Ext, img.Size, img.SHA256, img.Status); err != nil {
 			return fmt.Errorf("写入 images 失败（note=%s, file=%s）: %w", img.NoteID, img.FileID, err)
 		}
 	}
@@ -203,6 +296,13 @@ func (d *DB) HasBody(id string) bool {
 
 // NoteExists 保留旧语义：本地存在且正文非空。
 func (d *DB) NoteExists(id string) bool { return d.HasBody(id) }
+
+// NoteContent 只取正文，用于「正文没变但图片文件缺了」的补下载判断。
+func (d *DB) NoteContent(id string) (string, error) {
+	var c string
+	err := d.sql.QueryRow(`select content from notes where id=?`, id).Scan(&c)
+	return c, err
+}
 
 // FolderCounts 返回 folderId → 条数，供同步过程里增量更新左栏数字。
 func (d *DB) FolderCounts() (map[string]int, error) {
@@ -262,8 +362,25 @@ func (d *DB) Folders() ([]Folder, error) {
 	return out, rows.Err()
 }
 
+// NoteFolder 返回一条笔记当前所在的文件夹。同步更新笔记时用它算计数差：
+// 云端把笔记从 A 挪到 B，A 要减一、B 要加一。
+func (d *DB) NoteFolder(id string) (string, error) {
+	var fid string
+	err := d.sql.QueryRow(`select folder_id from notes where id=?`, id).Scan(&fid)
+	return fid, err
+}
+
+// NoteListLimit 是列表查询的硬上限。原来写死 5000，笔记多的账号会静默丢旧笔记。
+const NoteListLimit = 20000
+
 // NotesInFolder 列出某个文件夹（"all" 表示全部）下的笔记，query 为空时不过滤。
-func (d *DB) NotesInFolder(folderID, query string) ([]NoteMeta, error) {
+//
+// sortBy 只接受 modified / created，order 只接受 desc / asc，其余一律回落默认值。
+// 列名与方向都用白名单映射，不把前端字符串直接拼进 SQL。
+// 返回的 truncated 表示命中条数超过 NoteListLimit，前端需要提示「仅展示前 N 条」。
+func (d *DB) NotesInFolder(folderID, query, sortBy, order string) ([]NoteMeta, bool, error) {
+	col, dir := listSort(sortBy, order)
+
 	var sb strings.Builder
 	sb.WriteString(`select n.id,n.folder_id,coalesce(f.name,''),n.title,n.snippet,n.modified_at,n.created_at,
 		n.private,n.decrypted,n.image_count,n.source from notes n left join folders f on f.id=n.folder_id where 1=1`)
@@ -277,10 +394,14 @@ func (d *DB) NotesInFolder(folderID, query string) ([]NoteMeta, error) {
 		like := "%" + q + "%"
 		args = append(args, like, like, like)
 	}
-	sb.WriteString(` order by n.modified_at desc, n.id desc limit 5000`)
+	// 第二排序键用 id，方向跟主键一致，翻页/截断时顺序稳定
+	// （同一条时间戳的笔记不会因为查询计划变化而跳来跳去）。
+	sb.WriteString(` order by ` + col + ` ` + dir + `, n.id ` + dir + ` limit ?`)
+	args = append(args, NoteListLimit+1)
+
 	rows, err := d.sql.Query(sb.String(), args...)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	out := []NoteMeta{}
@@ -289,29 +410,63 @@ func (d *DB) NotesInFolder(folderID, query string) ([]NoteMeta, error) {
 		var priv, dec int
 		if err := rows.Scan(&m.ID, &m.FolderID, &m.FolderName, &m.Title, &m.Snippet,
 			&m.ModifiedAt, &m.CreatedAt, &priv, &dec, &m.ImageCount, &m.Source); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		m.Private = priv == 1
 		m.Decrypted = dec == 1
+		// 旧版本入库的标题/摘要可能还带着 ☺ <fileId> 占位符或一串 [图片]，
+		// 读出来时统一洗一遍，列表不该出现「[图片] [图片] [图片]」。
+		m.Title = NormalizeTitle(m.Title)
+		m.Snippet = CollapseImageTokens(CleanPlaceholder(m.Snippet))
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	truncated := len(out) > NoteListLimit
+	if truncated {
+		out = out[:NoteListLimit]
+	}
+	return out, truncated, nil
+}
+
+// listSort 把前端传来的排序参数映射成 SQL 列与方向。
+func listSort(sortBy, order string) (col, dir string) {
+	switch sortBy {
+	case "created":
+		col = "n.created_at"
+	default:
+		col = "n.modified_at"
+	}
+	if order == "asc" {
+		dir = "asc"
+	} else {
+		dir = "desc"
+	}
+	return col, dir
 }
 
 // GetNote 取单条完整笔记。
 func (d *DB) GetNote(id string) (Note, error) {
 	var n Note
-	var priv, dec int
+	var priv, dec, complete int
+	var refs string
 	err := d.sql.QueryRow(`select n.id,n.folder_id,coalesce(f.name,''),n.title,n.snippet,n.content,n.plain,
-		n.created_at,n.modified_at,n.private,n.decrypted,n.image_count,n.color,n.source,n.fetched_at
+		n.created_at,n.modified_at,n.private,n.decrypted,n.image_count,n.image_refs,n.images_complete,
+		n.color,n.source,n.fetched_at
 		from notes n left join folders f on f.id=n.folder_id where n.id=?`, id).
 		Scan(&n.ID, &n.FolderID, &n.FolderName, &n.Title, &n.Snippet, &n.Content, &n.Plain,
-			&n.CreatedAt, &n.ModifiedAt, &priv, &dec, &n.ImageCount, &n.Color, &n.Source, &n.FetchedAt)
+			&n.CreatedAt, &n.ModifiedAt, &priv, &dec, &n.ImageCount, &refs, &complete,
+			&n.Color, &n.Source, &n.FetchedAt)
 	if err != nil {
 		return n, err
 	}
 	n.Private = priv == 1
 	n.Decrypted = dec == 1
+	n.ImageRefs = splitRefs(refs)
+	n.ImagesComplete = complete == 1
+	n.Title = NormalizeTitle(n.Title)
+	n.Snippet = CollapseImageTokens(CleanPlaceholder(n.Snippet))
 	return n, nil
 }
 
@@ -319,7 +474,8 @@ func (d *DB) GetNote(id string) (Note, error) {
 func (d *DB) AllNotes(folderIDs []string) ([]Note, error) {
 	var sb strings.Builder
 	sb.WriteString(`select n.id,n.folder_id,coalesce(f.name,''),n.title,n.snippet,n.content,n.plain,
-		n.created_at,n.modified_at,n.private,n.decrypted,n.image_count,n.color,n.source,n.fetched_at
+		n.created_at,n.modified_at,n.private,n.decrypted,n.image_count,n.image_refs,n.images_complete,
+		n.color,n.source,n.fetched_at
 		from notes n left join folders f on f.id=n.folder_id`)
 	args := []any{}
 	if len(folderIDs) > 0 {
@@ -337,13 +493,18 @@ func (d *DB) AllNotes(folderIDs []string) ([]Note, error) {
 	var out []Note
 	for rows.Next() {
 		var n Note
-		var priv, dec int
+		var priv, dec, complete int
+		var refs string
 		if err := rows.Scan(&n.ID, &n.FolderID, &n.FolderName, &n.Title, &n.Snippet, &n.Content, &n.Plain,
-			&n.CreatedAt, &n.ModifiedAt, &priv, &dec, &n.ImageCount, &n.Color, &n.Source, &n.FetchedAt); err != nil {
+			&n.CreatedAt, &n.ModifiedAt, &priv, &dec, &n.ImageCount, &refs, &complete,
+			&n.Color, &n.Source, &n.FetchedAt); err != nil {
 			return nil, err
 		}
 		n.Private = priv == 1
 		n.Decrypted = dec == 1
+		n.ImageRefs = splitRefs(refs)
+		n.ImagesComplete = complete == 1
+		n.Title = NormalizeTitle(n.Title)
 		out = append(out, n)
 	}
 	return out, rows.Err()
@@ -351,16 +512,20 @@ func (d *DB) AllNotes(folderIDs []string) ([]Note, error) {
 
 // UpsertImage 记录图片缓存。
 func (d *DB) UpsertImage(img Image) error {
-	_, err := d.sql.Exec(`insert into images(note_id,file_id,name,ext,size,sha256) values(?,?,?,?,?,?)
+	if img.Status == "" {
+		img.Status = ImageOK
+	}
+	_, err := d.sql.Exec(`insert into images(note_id,file_id,name,ext,size,sha256,status)
+		values(?,?,?,?,?,?,?)
 		on conflict(note_id,file_id) do update set name=excluded.name, ext=excluded.ext,
-		size=excluded.size, sha256=excluded.sha256`,
-		img.NoteID, img.FileID, img.Name, img.Ext, img.Size, img.SHA256)
+		size=excluded.size, sha256=excluded.sha256, status=excluded.status`,
+		img.NoteID, img.FileID, img.Name, img.Ext, img.Size, img.SHA256, img.Status)
 	return err
 }
 
 // ImagesFor 取某条笔记的图片。
 func (d *DB) ImagesFor(noteID string) ([]Image, error) {
-	rows, err := d.sql.Query(`select note_id,file_id,name,ext,size,sha256 from images where note_id=? order by file_id`, noteID)
+	rows, err := d.sql.Query(`select note_id,file_id,name,ext,size,sha256,status from images where note_id=? order by file_id`, noteID)
 	if err != nil {
 		return nil, err
 	}
@@ -368,12 +533,111 @@ func (d *DB) ImagesFor(noteID string) ([]Image, error) {
 	var out []Image
 	for rows.Next() {
 		var im Image
-		if err := rows.Scan(&im.NoteID, &im.FileID, &im.Name, &im.Ext, &im.Size, &im.SHA256); err != nil {
+		if err := rows.Scan(&im.NoteID, &im.FileID, &im.Name, &im.Ext, &im.Size, &im.SHA256, &im.Status); err != nil {
 			return nil, err
 		}
 		out = append(out, im)
 	}
 	return out, rows.Err()
+}
+
+// GoneImages 一次性取出全库「云端已失效」的图片，供补图判定用。
+// 一张图在云端被删掉不该让笔记永远停在「未完成」，但也不能每轮都再去撞一次 404。
+func (d *DB) GoneImages() (map[string]map[string]bool, error) {
+	rows, err := d.sql.Query(`select note_id,file_id from images where status='gone'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[string]bool{}
+	for rows.Next() {
+		var noteID, fileID string
+		if err := rows.Scan(&noteID, &fileID); err != nil {
+			return nil, err
+		}
+		if out[noteID] == nil {
+			out[noteID] = map[string]bool{}
+		}
+		out[noteID][fileID] = true
+	}
+	return out, rows.Err()
+}
+
+// ImageNames 一次性取出全库「file_id → 本地文件名」的映射（只取已落地的）。
+// 补图判定用它做第一顺位的精确匹配：文件名不一定是 fileId 派生的，
+// 只能以数据库里记的为准。
+func (d *DB) ImageNames() (map[string]map[string]string, error) {
+	rows, err := d.sql.Query(`select note_id,file_id,name from images where status!='gone' and name!=''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[string]string{}
+	for rows.Next() {
+		var noteID, fileID, name string
+		if err := rows.Scan(&noteID, &fileID, &name); err != nil {
+			return nil, err
+		}
+		if out[noteID] == nil {
+			out[noteID] = map[string]string{}
+		}
+		out[noteID][fileID] = name
+	}
+	return out, rows.Err()
+}
+
+// ImageCandidate 是一条「库里登记过图片」的本地笔记，用来核对磁盘上到底齐不齐。
+type ImageCandidate struct {
+	ID         string
+	FolderID   string
+	ModifiedAt int64
+	Refs       []string
+	Complete   bool
+	// DerivedRefs 表示 Refs 是从正文现推出来的（旧库没有 image_refs 列），
+	// 调用方补完图后应该把它写回库里，省掉以后的正文解析。
+	DerivedRefs bool
+}
+
+// ImageCandidates 返回所有可能含图片的本地笔记。
+// 1.13.4 及更早的库没有 image_refs 列，那些行用正文现推一次（只在缺列时读 content）。
+func (d *DB) ImageCandidates() ([]ImageCandidate, error) {
+	rows, err := d.sql.Query(`select id, folder_id, modified_at, image_refs, images_complete,
+		case when image_refs='' then content else '' end from notes`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ImageCandidate
+	for rows.Next() {
+		var c ImageCandidate
+		var refs string
+		var complete int
+		var content string
+		if err := rows.Scan(&c.ID, &c.FolderID, &c.ModifiedAt, &refs, &complete, &content); err != nil {
+			return nil, err
+		}
+		c.Complete = complete == 1
+		c.Refs = splitRefs(refs)
+		if len(c.Refs) == 0 && content != "" {
+			c.Refs = imageRefs(content)
+			c.DerivedRefs = len(c.Refs) > 0
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// SetImagesComplete 单独翻一条笔记的图片完成位（补图成功后调用）。
+func (d *DB) SetImagesComplete(id string, complete bool) error {
+	_, err := d.sql.Exec(`update notes set images_complete=? where id=?`, boolInt(complete), id)
+	return err
+}
+
+// SetImageRefs 把从正文推出来的图片清单写回库，下次判定就不用再解析正文。
+func (d *DB) SetImageRefs(id string, refs []string) error {
+	_, err := d.sql.Exec(`update notes set image_refs=?, image_count=? where id=?`,
+		joinRefs(refs), len(refs), id)
+	return err
 }
 
 // Stats 是启动时给前端的总览。
@@ -385,14 +649,20 @@ type Stats struct {
 	LastSync  int64 `json:"lastSync"`
 	DBBytes   int64 `json:"dbBytes"`
 	LocalOnly int   `json:"localOnly"`
+	// Incomplete 是「正文在、图片还没齐」的笔记数。每次同步会优先啃它们。
+	Incomplete int `json:"incomplete"`
 }
 
 func (d *DB) Stats() Stats {
 	var s Stats
-	_ = d.sql.QueryRow(`select count(*), coalesce(sum(private),0), coalesce(sum(image_count),0),
+	_ = d.sql.QueryRow(`select count(*), coalesce(sum(private),0),
 		coalesce(sum(case when source!='cloud' then 1 else 0 end),0) from notes`).
-		Scan(&s.Notes, &s.Private, &s.Images, &s.LocalOnly)
+		Scan(&s.Notes, &s.Private, &s.LocalOnly)
+	// 图片数以 images 表里「真的落地」的记录为准：正文里的 image_count 只是引用数，
+	// 下载失败时那个数会虚高，左下角「图片缓存」应该反映磁盘上到底有多少张。
+	_ = d.sql.QueryRow(`select count(*) from images where name!='' and status!='gone'`).Scan(&s.Images)
 	_ = d.sql.QueryRow(`select count(*) from folders where kind='user'`).Scan(&s.Folders)
+	_ = d.sql.QueryRow(`select count(*) from notes where images_complete=0 and image_refs!=''`).Scan(&s.Incomplete)
 	if v, err := d.GetMeta("last_sync_at"); err == nil {
 		fmt.Sscan(v, &s.LastSync)
 	}
@@ -454,6 +724,29 @@ func placeholders(n int) string {
 		return ""
 	}
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+// joinRefs / splitRefs 用换行分隔图片 fileId：fileId 本身不含空白与换行，
+// 比 JSON 省事，也不用为了一列数组去引入序列化开销。
+func joinRefs(refs []string) string {
+	if len(refs) == 0 {
+		return ""
+	}
+	return strings.Join(refs, "\n")
+}
+
+func splitRefs(s string) []string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 func boolInt(b bool) int {

@@ -220,7 +220,12 @@ func (e *Engine) ImportLocalDB(ctx context.Context, dbPath, dumpDir, source stri
 	}
 	for _, suf := range []string{"-wal", "-shm"} {
 		if _, err := os.Stat(dbPath + suf); err == nil {
-			_ = copyFile(localCopy+suf, dbPath+suf)
+			// 源是用户的 note.db-wal / -shm，目标是临时目录里的副本。
+			// 这里写反过一次：把临时目录的空文件盖回源文件，等于把 WAL 洗掉，
+			// 手机上最近改的笔记全部丢。
+			if err := copyFile(dbPath+suf, localCopy+suf); err != nil {
+				return res, fmt.Errorf("复制 note.db%s 失败: %w", suf, err)
+			}
 		}
 	}
 

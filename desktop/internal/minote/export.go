@@ -182,6 +182,7 @@ func (e *Engine) Export(ctx context.Context, opt ExportOptions) (ExportResult, e
 	}
 
 	// 图片计划：只复制真正被引用的图
+	idx := NewImageIndex(e.ImagesDir)
 	plans := make([]exportPlan, 0, len(notes))
 	usedImages := map[string]string{} // 缓存名 -> 源文件
 	for _, n := range notes {
@@ -189,15 +190,25 @@ func (e *Engine) Export(ctx context.Context, opt ExportOptions) (ExportResult, e
 		if opt.IncludeImages {
 			imgs, _ := e.DB.ImagesFor(n.ID)
 			for _, im := range imgs {
-				src := filepath.Join(e.ImagesDir, im.Name)
-				if _, err := os.Stat(src); err != nil {
+				if im.Status == ImageGone {
 					continue
 				}
-				outName := filepath.ToSlash(filepath.Join(opt.ImageFolder, im.Name))
+				name := im.Name
+				src := filepath.Join(e.ImagesDir, name)
+				if _, err := os.Stat(src); err != nil {
+					// 数据库里的名字对不上磁盘时按 fileId 前缀再找一次
+					fixed, ok := idx.Resolve(im.FileID)
+					if !ok {
+						continue
+					}
+					name = fixed
+					src = filepath.Join(e.ImagesDir, name)
+				}
+				outName := filepath.ToSlash(filepath.Join(opt.ImageFolder, name))
 				p.img[im.FileID] = outName
-				if _, ok := usedImages[im.Name]; !ok {
-					usedImages[im.Name] = src
-					p.files = append(p.files, im.Name)
+				if _, ok := usedImages[name]; !ok {
+					usedImages[name] = src
+					p.files = append(p.files, name)
 				}
 			}
 		}

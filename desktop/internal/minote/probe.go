@@ -8,6 +8,7 @@ type QRProbe struct {
 	QS         string `json:"qs"`
 	SignOK     bool   `json:"signOk"`
 	SID        string `json:"sid"`
+	Silent     bool   `json:"silent"` // 服务端直接静默登录（code=0 带 location），无需二维码
 	QR         string `json:"qr"`
 	LP         string `json:"lp"`
 	ImageBytes int    `json:"imageBytes"`
@@ -20,9 +21,13 @@ func (a *Auth) ProbeQR(ctx context.Context) (QRProbe, error) {
 	if err != nil {
 		return QRProbe{}, err
 	}
-	res := QRProbe{Callback: p.Callback, QS: p.QS, SignOK: p.Sign != "", SID: p.SID}
+	res := QRProbe{Callback: p.Callback, QS: p.QS, SignOK: p.Sign != "", SID: p.SID, Silent: p.Silent}
+	if p.Silent {
+		// 静默登录分支没有 callback，本来就不该去申请二维码
+		return res, nil
+	}
 
-	qr, lp, _, err := a.requestLoginURL(ctx)
+	qr, lp, _, err := a.requestLoginURL(ctx, p)
 	if err != nil {
 		return res, err
 	}

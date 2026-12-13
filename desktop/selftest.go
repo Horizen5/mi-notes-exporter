@@ -79,7 +79,7 @@ func runSelfTest() {
 			return nil
 		}())
 		check("全文检索", func() error {
-			list, err := db.NotesInFolder("100", "三件事")
+			list, _, err := db.NotesInFolder("100", "三件事", "modified", "desc")
 			if err != nil {
 				return err
 			}

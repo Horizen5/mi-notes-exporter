@@ -19,7 +19,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const appVersion = "1.13.2"
+const appVersion = "1.13.6"
 
 // App 是绑定给前端的主对象。所有导出方法都会变成 window.go.main.App.*。
 type App struct {
@@ -75,7 +75,18 @@ func NewApp() *App {
 	store, _ := config.NewStore(layout.SyncConfig())
 	client := minote.NewClient()
 	if store != nil {
-		applyCookies(client, store.Get())
+		adoptLegacySession(store)
+		sess := store.Get()
+		// 老账号可能从来没生成过 deviceId：续期时现造会换设备号，
+		// 小米那边容易当新设备。这里补一次并落盘，之后一直用同一个。
+		if sess.DeviceID == "" && (sess.PassToken != "" || sess.ServiceToken != "") {
+			if saved, err := store.Patch(func(s *config.Session) {
+				s.DeviceID = minote.NewDeviceID()
+			}); err == nil {
+				sess = saved
+			}
+		}
+		applyCookies(client, sess)
 	}
 
 	app := &App{
@@ -94,9 +105,43 @@ func NewApp() *App {
 		ImagesDir:   layout.ImagesDir(),
 		Concurrency: settings.Concurrency,
 		ThrottleMs:  settings.ThrottleMs,
+		Fresh:       app.auth.EnsureFresh,
 	}
 	app.web = weblogin.New(filepath.Join(layout.WebviewDir(), "login_profile"))
 	return app
+}
+
+// adoptLegacySession 在本地没有任何凭据时，只读地看一眼兄弟工具 MiHealth Offline 的
+// sync_config.json。passToken 是账号级票据，借过来就能免扫码续期。
+//
+// 只搬长期有效的字段；serviceToken 是按 sid 签发的，可能对应别的业务，
+// 搬过来反而会让第一次请求撞 401，所以留空让启动时静默换一张新的。
+func adoptLegacySession(store *config.Store) {
+	if store == nil {
+		return
+	}
+	if cur := store.Get(); cur.PassToken != "" || cur.ServiceToken != "" {
+		return
+	}
+	legacy := pathx.LegacySyncConfig()
+	if legacy == "" {
+		return
+	}
+	src, err := config.LoadSessionFile(legacy)
+	if err != nil || src.PassToken == "" {
+		return
+	}
+	_, _ = store.Commit(config.Session{
+		UserID:     src.UserID,
+		CUserID:    src.CUserID,
+		PassToken:  src.PassToken,
+		Ssecurity:  src.Ssecurity,
+		Nickname:   src.Nickname,
+		Avatar:     src.Avatar,
+		DeviceID:   src.DeviceID,
+		LastSyncAt: src.LastSyncAt,
+		LoginMode:  "inherit",
+	})
 }
 
 // attachRenew 给客户端装上续期钩子：401 不再直接判过期，
@@ -129,6 +174,11 @@ func applyCookies(c *minote.Client, s config.Session) {
 	if s.Ssecurity != "" {
 		c.SetCookie("ssecurity", s.Ssecurity)
 	}
+	if s.DeviceID != "" {
+		c.SetCookie("deviceId", s.DeviceID)
+	}
+	// 图片接口 /file/full 缺了这两个会直接 403，不只是正文接口需要
+	c.SetCookie("uLocale", "zh_CN")
 }
 
 func (a *App) emit(event string, payload any) {
@@ -182,12 +232,32 @@ func (a *App) bootCheck() {
 
 func (a *App) doBootCheck() {
 	sess := a.store.Get()
-	if sess.ServiceToken == "" {
+	if sess.ServiceToken == "" && sess.PassToken == "" {
 		a.emit("auth:state", map[string]any{"session": a.publicSession()})
 		return
 	}
 	ctx, cancel := context.WithTimeout(a.baseCtx(), 25*time.Second)
 	defer cancel()
+
+	// 本地只有 passToken（例如刚从兄弟工具借过来的），先静默换一张 i.mi.com 的票
+	if sess.ServiceToken == "" {
+		if _, err := a.auth.RenewServiceToken(ctx); err != nil {
+			a.reportAuthProblem("继承登录态换票", err)
+		} else {
+			sess = a.store.Get()
+			applyCookies(a.client, sess)
+		}
+	}
+	if sess.ServiceToken == "" {
+		a.emit("auth:state", map[string]any{"session": a.publicSession()})
+		return
+	}
+
+	// 启动就预刷新一次：票龄过 12 分钟的话，不修的话紧接着的验票必撞 401
+	if err := a.auth.EnsureFresh(ctx); err != nil {
+		a.reportAuthProblem("启动预刷新", err)
+	}
+
 	ok, expired, err := a.auth.Verify(ctx)
 	switch {
 	case ok:
@@ -305,7 +375,6 @@ func sanitizeLastError(s string) string {
 	return s
 }
 
-
 func (a *App) emitSession(event string) {
 	a.emit(event, map[string]any{"session": a.publicSession()})
 }
@@ -400,9 +469,26 @@ func (a *App) folderViews() []FolderView {
 	return out
 }
 
-// ListNotes 按文件夹 + 关键词查询。
-func (a *App) ListNotes(folderID, query string) ([]minote.NoteMeta, error) {
-	return a.db.NotesInFolder(folderID, query)
+// NoteList 是第二栏列表的返回体。
+// Truncated 表示命中条数超过 NoteListLimit，前端要提示「仅展示前 N 条」，
+// 不能像以前那样悄悄砍掉几千条还装作全部都在。
+type NoteList struct {
+	Rows      []minote.NoteMeta `json:"rows"`
+	Truncated bool              `json:"truncated"`
+	Limit     int               `json:"limit"`
+}
+
+// ListNotes 按文件夹 + 关键词查询，排序由 sortBy/sortOrder 决定。
+// 传空值就用设置里的偏好，保证重启后还是用户上次选的顺序。
+func (a *App) ListNotes(folderID, query, sortBy, sortOrder string) (NoteList, error) {
+	if sortBy == "" {
+		sortBy = a.settings.SortBy
+	}
+	if sortOrder == "" {
+		sortOrder = a.settings.SortOrder
+	}
+	rows, truncated, err := a.db.NotesInFolder(folderID, query, sortBy, sortOrder)
+	return NoteList{Rows: rows, Truncated: truncated, Limit: minote.NoteListLimit}, err
 }
 
 // NoteView 是阅读器需要的数据。
@@ -420,20 +506,46 @@ func (a *App) GetNote(id string) (NoteView, error) {
 		return NoteView{}, fmt.Errorf("笔记不存在或已删除")
 	}
 	imgs, _ := a.db.ImagesFor(n.ID)
+	// 图片映射两条路都走：数据库里记的精确文件名优先，
+	// 对不上（扩展名被换过、文件被挪过、老版本没写名字）就按 <urlSafeFileID>.*
+	// 在磁盘上找一次，找到了顺手把库里的记录修正，免得下次又找不到。
+	idx := minote.NewImageIndex(a.layout.ImagesDir())
 	ref := map[string]string{}
-	for _, im := range imgs {
-		ref[im.FileID] = im.Name
+	for i := range imgs {
+		im := imgs[i]
+		if im.Status == minote.ImageGone {
+			continue
+		}
+		name := im.Name
+		if name == "" || !idx.Has(name) {
+			if fixed, ok := idx.Resolve(im.FileID); ok {
+				name = fixed
+				im.Name = fixed
+				imgs[i] = im
+				_ = a.db.UpsertImage(im)
+			}
+		}
+		if name != "" && idx.Has(name) {
+			ref[im.FileID] = name
+		}
 	}
 	html := minote.BodyToHTML(n.Content, minote.RenderOptions{Images: func(k string) (string, bool) {
-		v, ok := ref[k]
-		return v, ok
+		if v, ok := ref[k]; ok {
+			return v, true
+		}
+		// 正文里引用了、但库里没登记过的图（老库、导入库）也按文件名兜底匹配
+		if name, ok := idx.Resolve(k); ok {
+			ref[k] = name
+			return name, true
+		}
+		return "", false
 	}})
 	if n.Private && !n.Decrypted && minote.LooksEncrypted(n.Content) {
 		html = `<p class="miss">这条私密笔记仍是密文。通过「导入」选择手机上的 note.db（含 files/miui_notes_secret_*）后会自动解密。</p>`
 	}
 	images := map[string]string{}
-	for _, im := range imgs {
-		images[im.FileID] = a.settings.ImageFolder + "/" + im.Name
+	for k, v := range ref {
+		images[k] = a.settings.ImageFolder + "/" + v
 	}
 	md := minote.NoteMarkdown(n, minote.ExportOptions{
 		TitleStyle:  a.settings.TitleStyle,
@@ -493,6 +605,11 @@ func (a *App) SyncNow(opt minote.SyncOptions) (minote.SyncStats, error) {
 	a.engine.ThrottleMs = a.settings.ThrottleMs
 	a.emit("sync:start", map[string]any{"at": time.Now().Unix(), "range": opt.Range})
 
+	// 点「同步」时先预刷新：票龄超 12 分钟就先换票，用户看不到一次 401 的重试
+	if err := a.auth.EnsureFresh(ctx); err != nil {
+		a.reportAuthProblem("同步前预刷新", err)
+	}
+
 	// 记住这次选的范围，下次打开还是它
 	if opt.Range != a.settings.SyncRange || opt.FolderID != a.settings.SyncFolder {
 		a.settings.SyncRange = opt.Range
@@ -511,6 +628,35 @@ func (a *App) SyncNow(opt minote.SyncOptions) (minote.SyncStats, error) {
 		// 回来的错误只带人话，前端直接 toast 也不会露出 JSON
 		return stats, errors.New(minote.Friendly(err))
 	}
+
+	// 同步途中撞到失效的票：拦截器那次没救回来（比如换票时正好断网）。
+	// 这里在同一调用链里强制换一次票，然后把本次同步接着跑完，
+	// 用户点一次「同步」就够，不用自己再点第二下。
+	if stats.AuthFailed && !stats.Canceled && ctx.Err() == nil {
+		a.logLine("warn", "同步途中登录凭证失效，正在续期并接着把这次同步跑完…")
+		if _, rerr := a.auth.RenewServiceToken(ctx); rerr != nil {
+			a.markExpired("同步续期", rerr)
+			return stats, errors.New(minote.Friendly(rerr))
+		}
+		// 新票已经在 renewLocked 里写回内存 jar 与配置，直接重跑即可：
+		// 上一次没抓成功的笔记这次会重新进 todo，已入库的照常跳过。
+		again, aerr := a.engine.RunWith(ctx, opt)
+		if aerr != nil {
+			if minote.IsAuthExpired(aerr) {
+				a.markExpired("同步重试", aerr)
+			} else {
+				a.reportAuthProblem("同步重试", aerr)
+			}
+			return again, errors.New(minote.Friendly(aerr))
+		}
+		if again.AuthFailed {
+			a.markExpired("同步重试", errors.New("续期后接口仍拒绝，需要重新登录"))
+			return again, errors.New("登录凭证已过期，请重新登录后再同步")
+		}
+		a.logLine("ok", "续期后本次同步已跑完："+again.Message)
+		stats = again
+	}
+
 	if !stats.Canceled {
 		a.store.Patch(func(s *config.Session) { s.LastSyncAt = time.Now().Unix() })
 	}
@@ -535,6 +681,9 @@ func (a *App) CancelSync() bool {
 func (a *App) VerifyNow() (minote.PublicSession, error) {
 	ctx, cancel := context.WithTimeout(a.baseCtx(), 20*time.Second)
 	defer cancel()
+	if err := a.auth.EnsureFresh(ctx); err != nil {
+		a.reportAuthProblem("手动验票预刷新", err)
+	}
 	ok, expired, err := a.auth.Verify(ctx)
 	if expired {
 		a.markExpired("手动验票", err)

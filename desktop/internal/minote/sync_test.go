@@ -50,7 +50,17 @@ func newSyncServer(t *testing.T, fx *syncFixture) *httptest.Server {
 			w.Write([]byte(`{"data":{"entries":[],"lastPage":true}}`))
 		}
 	})
-	mux.HandleFunc("/note/note/image/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/file/full", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("type"); got != "note_img" {
+			t.Errorf("type 应为 note_img，实际 %q", got)
+		}
+		// 真接口先回 302 到 CDN，图片本体在后面那一跳
+		http.Redirect(w, r, srv.URL+"/cdn/"+r.URL.Query().Get("fileid"), http.StatusFound)
+	})
+	mux.HandleFunc("/cdn/", func(w http.ResponseWriter, r *http.Request) {
+		if c := r.Header.Get("Cookie"); c != "" {
+			t.Errorf("CDN 跳转不该再带小米 Cookie，实际 %q", c)
+		}
 		w.Header().Set("Content-Type", "image/png")
 		w.Write([]byte("\x89PNG\r\n\x1a\n" + strings.Repeat("1", 40)))
 	})
@@ -152,7 +162,7 @@ func TestSyncIncremental(t *testing.T) {
 	}
 
 	// 搜一次，确认索引可用
-	list, _ := db.NotesInFolder("101", "改过")
+	list, _, _ := db.NotesInFolder("101", "改过", "modified", "desc")
 	if len(list) != 1 {
 		t.Fatalf("检索命中 %d 条", len(list))
 	}

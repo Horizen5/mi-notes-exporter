@@ -16,7 +16,104 @@ import (
 // 只认已知标签，避免正文里普通的「<」被吞掉。
 var tagRe = regexp.MustCompile(`</?(?:text|center|right|background|size|mid-size|b|u|i|img|input|hr|new-format|0)\b[^>]*>|</>`)
 
-var oldImgLineRe = regexp.MustCompile(`☺\s*([0-9a-f]{40})`)
+var oldImgLineRe = regexp.MustCompile(`☺\s*([0-9A-Za-z][0-9A-Za-z._-]{7,})`)
+
+// 图片占位符在标题、摘要里必须清掉：云端清单的 snippet 经常是
+// 「☺ 1155618816.AVRj-x7bQ…<0/>< />」这种原文，直接显示就是一串乱码。
+// fileId 不一定是 40 位 sha1，新版会带点号和连字符，所以按「☺ 后面到空白或 < 为止」整体吃掉。
+var (
+	placeholderRe = regexp.MustCompile(`☺\s*[^\s<>]{4,}`)
+	junkMarkRe    = regexp.MustCompile(`</?0\s*/?>|<\s*/\s*>|</>`)
+	anyImgTagRe   = regexp.MustCompile(`(?is)<img\b[^>]*>`)
+)
+
+// CleanPlaceholder 把正文里跑出来的图片占位符换成「[图片]」，顺手清掉旧标记与空标签。
+//
+//	「☺ 1155618816.AVRj-x7bQ<0/>< />」 → 「[图片]」
+//	「标题 ☺ abc…」                    → 「标题 [图片]」
+func CleanPlaceholder(s string) string {
+	if s == "" {
+		return ""
+	}
+	out := placeholderRe.ReplaceAllString(s, "[图片]")
+	out = anyImgTagRe.ReplaceAllString(out, "[图片]")
+	out = junkMarkRe.ReplaceAllString(out, "")
+	out = StripBidi(out)
+	out = strings.ReplaceAll(out, "\u00a0", " ")
+	out = strings.Join(strings.Fields(out), " ")
+	return strings.TrimSpace(out)
+}
+
+// ImageToken 是图片占位符统一显示成的字。
+const ImageToken = "[图片]"
+
+// NormalizeTitle 把标题里的图片痕迹收拾干净。
+//
+// 清理前：「可能以后也不会再用了吧，希望如此吧 [图片] [图片] [图片] [图片]」
+// 清理后：「可能以后也不会再用了吧，希望如此吧」
+//
+// 只有当整条笔记一个字都没有、纯粹是图时，标题才保留单个「[图片]」。
+func NormalizeTitle(s string) string {
+	s = CleanPlaceholder(s)
+	if s == "" {
+		return ""
+	}
+	hadImage := strings.Contains(s, ImageToken)
+	rest := strings.Join(strings.Fields(strings.ReplaceAll(s, ImageToken, " ")), " ")
+	if punctOnly(rest) {
+		rest = ""
+	}
+	if rest == "" {
+		if hadImage {
+			return ImageToken
+		}
+		return ""
+	}
+	return rest
+}
+
+// CollapseImageTokens 只压缩连续重复的「[图片] [图片]」，不删夹在文字里的图片标记。
+// 摘要用它：一篇纯图片笔记的摘要留一个「[图片]」就够，四个纯属噪音。
+func CollapseImageTokens(s string) string {
+	if s == "" {
+		return ""
+	}
+	pair := ImageToken + " " + ImageToken
+	for strings.Contains(s, pair) {
+		s = strings.ReplaceAll(s, pair, ImageToken)
+	}
+	return strings.TrimSpace(s)
+}
+
+// punctOnly 判断去掉标点后是不是什么都不剩（「。。」「—— 」这类也算没有文字）。
+func punctOnly(s string) bool {
+	const punct = " \t\u00a0.,;:!?，。；：！？、…—～-·()（）[]【】「」《》<>\"'*#/\\|"
+	return strings.Trim(s, punct) == ""
+}
+
+// ClipTitle 按字符数截断标题（中文按一个字算），超出补省略号。
+// 没有 subject 的笔记用正文首行当标题，不限长会把整个 h1 撑成一段文章。
+func ClipTitle(s string, limit int) string {
+	s = strings.TrimSpace(s)
+	if limit <= 0 || s == "" {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= limit {
+		return s
+	}
+	return strings.TrimSpace(string(r[:limit])) + "…"
+}
+
+// firstLineOf 取一段纯文本的第一行，用来给无标题笔记生成标题。
+func firstLineOf(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return ""
+}
 
 var bidiRe = regexp.MustCompile("[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff\u200b\u200c\u200d]")
 
@@ -139,12 +236,35 @@ func (o RenderOptions) imageRef(ref string) string {
 	return ref
 }
 
+// imageRefOK 同上，但把「本地有没有这张图」如实告诉调用方。
+// 阅读器拿它区分「正常图片」与「图片没下下来」，后者要显示占位而不是一个碎图标。
+func (o RenderOptions) imageRefOK(ref string) (string, bool) {
+	if ref == "" {
+		return "", false
+	}
+	if o.Images != nil {
+		if name, ok := o.Images(ref); ok && name != "" {
+			return name, true
+		}
+	}
+	return ref, false
+}
+
 var mdInline = map[string][2]string{
 	"b":        {"**", "**"},
 	"i":        {"*", "*"},
 	"u":        {"<u>", "</u>"},
 	"size":     {"", ""},
 	"mid-size": {"", ""},
+}
+
+// inlineHTML 是正文 HTML 渲染用的开合标签。
+// 不能复用 mdInline：那张表是给 Markdown 导出用的（b → **），
+// 直接拿来渲染 HTML 会把「加粗」显示成字面的 **加粗**。
+var inlineHTML = map[string][2]string{
+	"b": {"<b>", "</b>"},
+	"i": {"<i>", "</i>"},
+	"u": {"<u>", "</u>"},
 }
 
 func mdEscape(s string) string {
@@ -298,8 +418,6 @@ func BodyToMarkdown(body string, opt RenderOptions) string {
 	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
-var plainImgRe = regexp.MustCompile(`☺\s*([0-9a-f]{40})`)
-
 func plainToMarkdown(body string, opt RenderOptions) string {
 	var lines []string
 	for _, raw := range strings.Split(body, "\n") {
@@ -309,14 +427,14 @@ func plainToMarkdown(body string, opt RenderOptions) string {
 			continue
 		}
 		if strings.HasPrefix(s, "☺") {
-			sha := strings.TrimSpace(strings.TrimPrefix(s, "☺"))
-			if i := strings.IndexAny(sha, "< "); i > 0 {
-				sha = sha[:i]
+			ref, rest := splitCaretSegment(strings.TrimPrefix(s, "☺"))
+			if ref != "" {
+				lines = append(lines, "![]("+opt.imageRef(ref)+")")
 			}
-			if sha != "" {
-				lines = append(lines, "![]("+opt.imageRef(sha)+")")
-				continue
+			if strings.TrimSpace(rest) != "" {
+				lines = append(lines, mdEscape(strings.TrimSpace(rest)))
 			}
+			continue
 		}
 		lines = append(lines, mdEscape(s))
 	}
@@ -423,16 +541,7 @@ func BodyToHTML(body string, opt RenderOptions) string {
 		switch {
 		case name == "img" && !closing:
 			flush()
-			ref := attrValue(tag, "fileid")
-			if ref == "" {
-				ref = attrValue(tag, "src")
-			}
-			if ref == "" {
-				out.WriteString(`<p class="miss">[图片引用为空]</p>`)
-			} else {
-				src := "/img/" + opt.imageRef(ref)
-				out.WriteString(`<img class="att" loading="lazy" src="` + html.EscapeString(src) + `" alt="">`)
-			}
+			out.WriteString(imageHTML(attrValue(tag, "fileid"), attrValue(tag, "src"), opt))
 		case name == "input" && !closing:
 			flush()
 			lv := attrValue(tag, "level")
@@ -473,19 +582,37 @@ func BodyToHTML(body string, opt RenderOptions) string {
 				bg = append(bg, attrValue(tag, "color"))
 			}
 		}
-		if pair, ok := mdInline[name]; ok {
-			if name == "b" || name == "i" || name == "u" {
-				if closing {
-					out.WriteString(pair[1])
-					buf.WriteString("")
-				} else {
-					buf.WriteString(pair[0])
-				}
+		if pair, ok := inlineHTML[name]; ok {
+			// 开合标签都要留在 buf 里，等 flush 时跟同一段文字一起包进 <p>。
+			// 以前闭合标签直接写 out，</b> 会跑到 <p> 前面，整段标签错位。
+			if closing {
+				buf.WriteString(pair[1])
+			} else {
+				buf.WriteString(pair[0])
 			}
 		}
 	}
 	flush()
 	return out.String()
+}
+
+// imageHTML 渲染一张内联图，fileid 优先、src 兜底。
+// 本地缓存里找不到这张图时给一行占位说明，而不是塞一个必然 404 的 <img>，
+// 否则纯图片笔记在阅读器里只剩一个碎图标，看不出到底缺了什么。
+func imageHTML(fileID, srcRef string, opt RenderOptions) string {
+	ref := cleanRef(fileID)
+	if ref == "" {
+		ref = cleanRef(srcRef)
+	}
+	if ref == "" {
+		return `<p class="miss">[图片引用为空]</p>`
+	}
+	name, ok := opt.imageRefOK(ref)
+	if !ok {
+		return `<p class="img-miss">图片还没下载：` + html.EscapeString(ref) + `</p>`
+	}
+	return `<img class="att note-inline-img" loading="lazy" draggable="false" src="/api/images/` +
+		html.EscapeString(name) + `" alt="">`
 }
 
 func plainToHTML(body string, opt RenderOptions) string {
@@ -497,19 +624,46 @@ func plainToHTML(body string, opt RenderOptions) string {
 			continue
 		}
 		s = html.UnescapeString(s)
-		if strings.HasPrefix(s, "☺") {
-			sha := strings.TrimSpace(strings.TrimPrefix(s, "☺"))
-			if i := strings.IndexAny(sha, "< "); i > 0 {
-				sha = sha[:i]
-			}
-			if sha != "" {
-				out.WriteString(`<img class="att" loading="lazy" src="/img/` + html.EscapeString(opt.imageRef(sha)) + `" alt="">`)
+		// 一行里可能既有文字又有 ☺ 占位符，按 ☺ 切开逐段处理。
+		// 以前只认「整行以 ☺ 开头」，图注写在图片后面的笔记整段都丢了图。
+		if !strings.Contains(s, "☺") {
+			out.WriteString("<p>" + htmlText(s) + "</p>")
+			continue
+		}
+		parts := strings.Split(s, "☺")
+		line := strings.TrimSpace(parts[0])
+		var buf strings.Builder
+		if line != "" {
+			buf.WriteString(htmlText(line))
+		}
+		for _, seg := range parts[1:] {
+			ref, rest := splitCaretSegment(seg)
+			if ref == "" {
 				continue
 			}
+			buf.WriteString(imageHTML(ref, "", opt))
+			if rest = strings.TrimSpace(rest); rest != "" {
+				buf.WriteString(htmlText(rest))
+			}
 		}
-		out.WriteString("<p>" + htmlText(s) + "</p>")
+		if buf.Len() == 0 {
+			continue
+		}
+		out.WriteString("<p>" + buf.String() + "</p>")
 	}
 	return out.String()
+}
+
+// splitCaretSegment 拆开「☺ 之后的片段」：开头是 fileId，剩下的是同行的文字。
+// 「1155618816.AVRj-x7bQ<0/>< />」里的 <0/></> 是旧标记，不是正文。
+func splitCaretSegment(seg string) (string, string) {
+	seg = strings.TrimLeft(seg, " \t\u00a0")
+	m := bareRefRe.FindStringSubmatch(seg)
+	if m == nil {
+		return "", strings.TrimSpace(junkMarkRe.ReplaceAllString(seg, ""))
+	}
+	rest := junkMarkRe.ReplaceAllString(seg[len(m[0]):], "")
+	return cleanRef(m[1]), rest
 }
 
 func htmlText(s string) string {
@@ -542,6 +696,10 @@ func PlainText(body string) string {
 		return ""
 	}
 	t := stripTags(NormalizeBody(body))
+	// 旧格式的 ☺ <fileId> 与残留的 <0/></> 一并清掉，摘要里不该出现图片串
+	t = placeholderRe.ReplaceAllString(t, " ")
+	t = junkMarkRe.ReplaceAllString(t, " ")
+	t = strings.ReplaceAll(t, "☺", " ")
 	t = strings.ReplaceAll(t, "&nbsp;", " ")
 	t = html.UnescapeString(t)
 	t = strings.ReplaceAll(t, "■", "")

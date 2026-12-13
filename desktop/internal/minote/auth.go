@@ -28,7 +28,14 @@ type QRInfo struct {
 	Login   string `json:"login"` // 扫码后手机确认用的地址（兜底展示）
 	Seq     int    `json:"seq"`
 	Hint    string `json:"hint"`
+	Silent  bool   `json:"silent"` // 服务端直接判定通行证有效，已免扫码完成登录
 }
+
+// RefreshInterval 是 serviceToken 的预刷新阈值。
+//
+// i.mi.com 的业务票只有 15~30 分钟寿命，等到接口回 401 再换票，用户就会看到一次
+// 「同步失败」的闪烁。这里在 12 分钟时主动换票，把过期扼杀在发生之前。
+const RefreshInterval = 12 * time.Minute
 
 // Auth 负责 A 模式（扫码 + 纯 Go 换票）与会话生命周期。
 // 长轮询协程单实例：每次 StartQR 先 cancel 上一轮，再用 seq 丢弃过期回包。
@@ -40,6 +47,10 @@ type Auth struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	seq    int
+
+	// renewMu 串行化「换票」这件事。续期钩子、预刷新、手动验票可能同时触发，
+	// 并发换票会让两三个请求互相顶掉刚拿到的票。
+	renewMu sync.Mutex
 }
 
 func NewAuth(c *Client, st *config.Store, n Notifier) *Auth {
@@ -62,13 +73,38 @@ func (a *Auth) cancelPollLocked() {
 }
 
 // StartQR 生成二维码并启动单实例长轮询。
+// 有两种结局：正常出二维码；或者服务端判定通行证仍然有效，直接换票登录（Silent=true）。
 func (a *Auth) StartQR(ctx context.Context) (QRInfo, error) {
 	a.mu.Lock()
 	a.cancelPollLocked()
 	mySeq := a.seq
 	a.mu.Unlock()
 
-	qrURL, lpURL, loginURL, err := a.requestLoginURL(ctx)
+	// 握手最多两次：若第一次被服务端静默登录（code=0 但没有 callback）而换票又失败，
+	// 再握一次，此时通常回到正常的 70016 + callback，仍能把二维码出出来。
+	var p loginParams
+	for attempt := 0; attempt < 2; attempt++ {
+		var err error
+		p, err = a.requestLoginParams(ctx)
+		if err != nil {
+			return QRInfo{}, err
+		}
+		if !p.Silent {
+			break
+		}
+		sess, serr := a.ExchangeFromScan(ctx, p.asObject())
+		if serr == nil {
+			sess.LoginMode = "qr"
+			a.finish(mySeq, sess)
+			return QRInfo{Seq: mySeq, Silent: true, Hint: "本机凭据仍然有效，已直接登录"}, nil
+		}
+		fmt.Printf("[auth] 静默登录换票失败（第 %d 次）：%v\n", attempt+1, serr)
+		if attempt == 1 {
+			return QRInfo{}, serr
+		}
+	}
+
+	qrURL, lpURL, loginURL, err := a.requestLoginURL(ctx, p)
 	if err != nil {
 		return QRInfo{}, err
 	}
@@ -119,6 +155,27 @@ type loginParams struct {
 	Sign     string
 	SID      string
 	Theme    string
+
+	// Silent 表示服务端没走「未登录」分支，而是直接回了 code=0 的静默登录结果
+	// （带 location / ssecurity / nonce，没有 callback）。这时不用出二维码，
+	// 拿 location 直接换 serviceToken 就能完成登录闭环。
+	Silent    bool
+	Location  string
+	Ssecurity string
+	Nonce     string
+	UserID    string
+	CUserID   string
+}
+
+// asObject 把校验过的字段还原成 ExchangeFromScan 认识的形状。
+func (p loginParams) asObject() map[string]any {
+	return map[string]any{
+		"location":  p.Location,
+		"ssecurity": p.Ssecurity,
+		"nonce":     p.Nonce,
+		"userId":    p.UserID,
+		"cUserId":   p.CUserID,
+	}
 }
 
 // decodeOnce 把服务端下发的百分号编码还原一层。
@@ -135,7 +192,13 @@ func decodeOnce(s string) string {
 }
 
 // requestLoginParams 第一步握手：向 serviceLogin 要官方原装的 callback / qs / _sign。
-// 未登录时这里同样返回 code=70016（登录验证失败），但 callback、qs、_sign 是齐的，
+//
+// 必须走无 Cookie 请求。jar 里只要还留着旧的 passToken / userId / serviceToken，
+// 小米就把这次握手当成「已登录账号在续期」，直接回 code=0（带 ssecurity、location），
+// 响应里没有 callback，二维码就申请不出来。清空 Cookie 后服务端稳定回 70016 +
+// 完整的 callback/qs/_sign，这才是申请二维码需要的形态。
+//
+// 未登录时同样返回 code=70016（登录验证失败），但 callback 是齐的，
 // 所以不能因为 code 非 0 就退出，只有缺 callback 才说明握手真失败。
 func (a *Auth) requestLoginParams(ctx context.Context) (loginParams, error) {
 	raw := withQuery(a.Client.baseAcc+PathService, map[string]string{
@@ -144,26 +207,38 @@ func (a *Auth) requestLoginParams(ctx context.Context) (loginParams, error) {
 		"_locale": "zh_CN",
 		"t":       fmt.Sprint(time.Now().UnixMilli()),
 	})
-	obj, resp, err := a.Client.GetJSON(ctx, raw, map[string]string{
+	obj, resp, err := a.Client.GetJSONOpt(ctx, raw, map[string]string{
 		"Referer":          "https://i.mi.com/",
 		"X-Requested-With": "XMLHttpRequest",
-	})
+	}, ReqOpt{NoCookie: true})
 	if err != nil {
 		return loginParams{}, err
 	}
 
 	p := loginParams{
-		Callback: decodeOnce(Str(obj["callback"])),
-		QS:       decodeOnce(Str(obj["qs"])),
-		Sign:     Str(obj["_sign"]),
-		SID:      Str(obj["sid"]),
-		Theme:    Str(obj["theme"]),
+		Callback:  decodeOnce(Str(obj["callback"])),
+		QS:        decodeOnce(Str(obj["qs"])),
+		Sign:      Str(obj["_sign"]),
+		SID:       Str(obj["sid"]),
+		Theme:     Str(obj["theme"]),
+		Location:  Str(obj["location"]),
+		Ssecurity: Str(obj["ssecurity"]),
+		Nonce:     Str(obj["nonce"]),
+		UserID:    Str(obj["userId"]),
+		CUserID:   Str(obj["cUserId"]),
 	}
 	if p.SID == "" {
 		p.SID = QRServiceID
 	}
+
+	code, msg := apiCode(obj)
+	// code=0 且给了 location：通行证层已认可当前账号，直接换票即可，
+	// 不能让「没有 callback」把这条路堵死。
+	if p.Callback == "" && code == "0" && p.Location != "" {
+		p.Silent = true
+		return p, nil
+	}
 	if p.Callback == "" {
-		code, msg := apiCode(obj)
 		return loginParams{}, &APIError{Stage: "serviceLogin 握手", Status: resp.StatusCode,
 			Code: code, Message: "响应里没有 callback，无法申请二维码（" + msg + "）", URL: raw}
 	}
@@ -174,13 +249,9 @@ func (a *Auth) requestLoginParams(ctx context.Context) (loginParams, error) {
 }
 
 // requestLoginURL 取二维码、长轮询地址与扫码落地页。
-// 两步：先握手拿官方 callback/qs/_sign，再用它们申请二维码，规避 10025。
-func (a *Auth) requestLoginURL(ctx context.Context) (qrURL, lpURL, loginURL string, err error) {
-	p, err := a.requestLoginParams(ctx)
-	if err != nil {
-		return "", "", "", err
-	}
-
+// 参数来自 requestLoginParams 的握手结果，申请二维码这一步同样不带任何 Cookie，
+// 否则服务端可能又按「已登录」处理，返回的 lp/qr 根本扫不了。
+func (a *Auth) requestLoginURL(ctx context.Context, p loginParams) (qrURL, lpURL, loginURL string, err error) {
 	q := url.Values{}
 	q.Set("sid", p.SID)
 	q.Set("callback", p.Callback)
@@ -198,9 +269,9 @@ func (a *Auth) requestLoginURL(ctx context.Context) (qrURL, lpURL, loginURL stri
 	q.Set("theme", theme)
 
 	raw := a.Client.baseAcc + PathQRLogin + "?" + q.Encode()
-	obj, _, err := a.Client.GetJSON(ctx, raw, map[string]string{
+	obj, _, err := a.Client.GetJSONOpt(ctx, raw, map[string]string{
 		"Referer": "https://account.xiaomi.com/",
-	})
+	}, ReqOpt{NoCookie: true})
 	if err != nil {
 		return "", "", "", err
 	}
@@ -221,10 +292,10 @@ func (a *Auth) requestLoginURL(ctx context.Context) (qrURL, lpURL, loginURL stri
 }
 
 func (a *Auth) fetchQRImage(ctx context.Context, loginURL string) ([]byte, error) {
-	resp, err := a.Client.Request(ctx, "GET", loginURL, nil, map[string]string{
+	resp, err := a.Client.RequestOpt(ctx, "GET", loginURL, nil, map[string]string{
 		"Accept":  "image/avif,image/webp,image/png,image/*,*/*;q=0.8",
 		"Referer": "https://account.xiaomi.com/",
-	})
+	}, ReqOpt{NoCookie: true})
 	if err != nil {
 		return nil, err
 	}
@@ -325,6 +396,9 @@ func (a *Auth) finish(seq int, sess config.Session) config.Session {
 	sess.Expired = false
 	sess.LastError = ""
 	sess.UpdatedAt = time.Now().Unix()
+	if sess.ServiceToken != "" {
+		sess.TokenUpdatedAt = sess.UpdatedAt
+	}
 	saved, err := a.Store.Commit(sess)
 	if err != nil {
 		a.emit("auth:fail", map[string]any{
@@ -340,16 +414,22 @@ func (a *Auth) finish(seq int, sess config.Session) config.Session {
 // Exchange 用已有 Cookie 走 pass/serviceLogin → STS 302，拿到 serviceToken。
 // 每一步失败都带 HTTP 状态码与小米 code，绝不吞。
 func (a *Auth) Exchange(ctx context.Context) (config.Session, error) {
+	return a.exchange(ctx, ReqOpt{})
+}
+
+// exchange 是 Exchange 的本体。opt 让续期能用「显式构造的 Cookie 头」发请求，
+// 而不是被动继承 jar —— jar 里那些票正是这次的失败来源。
+func (a *Auth) exchange(ctx context.Context, opt ReqOpt) (config.Session, error) {
 	raw := withQuery(a.Client.baseAcc+PathService, map[string]string{
 		"_json":   "true",
 		"sid":     QRServiceID,
 		"_locale": "zh_CN",
 	})
-	obj, resp, err := a.Client.GetJSON(ctx, raw, map[string]string{
+	obj, resp, err := a.Client.GetJSONOpt(ctx, raw, map[string]string{
 		"Referer":          "https://i.mi.com/",
 		"X-Requested-With": "XMLHttpRequest",
 		"Content-Type":     "application/x-www-form-urlencoded",
-	})
+	}, opt)
 	if err != nil {
 		return config.Session{}, err
 	}
@@ -380,8 +460,12 @@ func (a *Auth) Exchange(ctx context.Context) (config.Session, error) {
 	}
 	a.Client.SetCookie("ssecurity", ssecurity)
 
-	// clientSign = base64(sha1(nonce + ssecurity))，STS 需要的签名头
-	nonce := fmt.Sprint(time.Now().UnixNano() / int64(time.Millisecond))
+	// clientSign = base64(sha1("nonce=" + nonce + "&" + ssecurity))，STS 需要的签名头。
+	// 服务端下发了 nonce 就用它的，没下发（passToken 续期常见）再自己生成一个毫秒时间戳。
+	nonce := Str(obj["nonce"])
+	if nonce == "" {
+		nonce = fmt.Sprint(time.Now().UnixNano() / int64(time.Millisecond))
+	}
 	clientSign := SignNonce(ssecurity, nonce)
 
 	if err := a.followSTS(ctx, location, nonce, clientSign); err != nil {
@@ -402,12 +486,13 @@ func (a *Auth) Exchange(ctx context.Context) (config.Session, error) {
 	}
 
 	sess := config.Session{
-		UserID:       uid,
-		CUserID:      cuid,
-		ServiceToken: token,
-		PassToken:    a.Client.Cookie("passToken"),
-		Ssecurity:    ssecurity,
-		LastSyncAt:   time.Now().Unix(),
+		UserID:         uid,
+		CUserID:        cuid,
+		ServiceToken:   token,
+		PassToken:      a.Client.Cookie("passToken"),
+		Ssecurity:      ssecurity,
+		LastSyncAt:     time.Now().Unix(),
+		TokenUpdatedAt: time.Now().Unix(),
 	}
 	a.fillProfile(ctx, &sess)
 	return sess, nil
@@ -451,12 +536,13 @@ func (a *Auth) ExchangeFromScan(ctx context.Context, obj map[string]any) (config
 		cuid = a.Client.Cookie("cUserId")
 	}
 	sess := config.Session{
-		UserID:       uid,
-		CUserID:      cuid,
-		ServiceToken: token,
-		PassToken:    a.Client.Cookie("passToken"),
-		Ssecurity:    ssecurity,
-		LastSyncAt:   time.Now().Unix(),
+		UserID:         uid,
+		CUserID:        cuid,
+		ServiceToken:   token,
+		PassToken:      a.Client.Cookie("passToken"),
+		Ssecurity:      ssecurity,
+		LastSyncAt:     time.Now().Unix(),
+		TokenUpdatedAt: time.Now().Unix(),
 	}
 	a.fillProfile(ctx, &sess)
 	return sess, nil
@@ -631,36 +717,102 @@ func NewDeviceID() string {
 // 调用方是 Client 的续期钩子：任何接口返回 401/403/70016 都会先走这里，
 // passToken 还有效就继续用，换不出来才算真的过期。
 func (a *Auth) RenewSession(ctx context.Context) (config.Session, error) {
+	a.renewMu.Lock()
+	defer a.renewMu.Unlock()
+	return a.renewLocked(ctx)
+}
+
+// RenewServiceToken 是 RenewSession 的对外名字，语义就是「换一张业务票」。
+// 预刷新与 401 拦截器走同一个入口，保证同一时刻只有一个换票流程在跑。
+func (a *Auth) RenewServiceToken(ctx context.Context) (config.Session, error) {
+	return a.RenewSession(ctx)
+}
+
+// EnsureFresh 是预刷新：票龄超过 RefreshInterval 就先换票再发业务请求。
+//
+// 检查放在锁内做第二遍，避免并发时几个协程同时判定「该刷了」而重复换票。
+// 失败只返回错误，绝不在这里翻过期 —— 是否真过期由 401 拦截器和验票决定。
+func (a *Auth) EnsureFresh(ctx context.Context) error {
+	cur := a.Store.Get()
+	if cur.PassToken == "" || cur.ServiceToken == "" || cur.Expired {
+		return nil
+	}
+	if cur.TokenAge() < RefreshInterval {
+		return nil
+	}
+
+	a.renewMu.Lock()
+	defer a.renewMu.Unlock()
+	cur = a.Store.Get()
+	if cur.PassToken == "" || cur.Expired {
+		return nil
+	}
+	if cur.TokenUpdatedAt > 0 && cur.TokenAge() < RefreshInterval {
+		return nil // 等锁期间别人已经换好了
+	}
+	_, err := a.renewLocked(ctx)
+	return err
+}
+
+// renewLocked 是换票本体，调用方必须持有 a.renewMu。
+//
+// 关键三点：
+//  1. Cookie 头按 sync_config.json 里的 userId / cUserId / passToken / deviceId 显式构造，
+//     不沿用 jar（jar 里可能混着别的账号或上一张废票）。
+//  2. 换票前必须把 jar 里的旧 serviceToken 清掉。followSTS 原来的成功条件是
+//     「jar 里有 serviceToken」，旧票还在就会第一跳直接返回，等于拿废票当新票。
+//  3. 换到新票后立刻写回 jar 与配置，前端下一次请求用的就是它。
+func (a *Auth) renewLocked(ctx context.Context) (config.Session, error) {
 	cur := a.Store.Get()
 	if cur.PassToken == "" {
 		return cur, &APIError{Stage: "续期", Message: "本地没有 passToken，无法静默续期"}
-	}
-	if cur.UserID != "" {
-		a.Client.SetCookie("userId", cur.UserID)
-	}
-	a.Client.SetCookie("passToken", cur.PassToken)
-	if cur.CUserID != "" {
-		a.Client.SetCookie("cUserId", cur.CUserID)
-	}
-	if cur.Ssecurity != "" {
-		a.Client.SetCookie("ssecurity", cur.Ssecurity)
 	}
 	dev := cur.DeviceID
 	if dev == "" {
 		dev = NewDeviceID()
 	}
-	a.Client.SetCookie("deviceId", dev)
 
-	fresh, err := a.Exchange(ctx)
+	// 显式 Cookie（空值不发送，避免发出 userId= 这种半截头）
+	opt := ReqOpt{Cookies: map[string]string{
+		"userId":    cur.UserID,
+		"cUserId":   cur.CUserID,
+		"passToken": cur.PassToken,
+		"deviceId":  dev,
+		"uLocale":   "zh_CN",
+	}}
+
+	// 顺手同步回 jar：后续 STS 跳转与同步请求都靠它
+	if cur.UserID != "" {
+		a.Client.SetCookie("userId", cur.UserID)
+	}
+	if cur.CUserID != "" {
+		a.Client.SetCookie("cUserId", cur.CUserID)
+	}
+	a.Client.SetCookie("passToken", cur.PassToken)
+	if cur.Ssecurity != "" {
+		a.Client.SetCookie("ssecurity", cur.Ssecurity)
+	}
+	a.Client.SetCookie("deviceId", dev)
+	a.Client.SetCookie("uLocale", "zh_CN")
+	// 旧票先清空，换票链路才算「真的换到新票」
+	a.Client.SetCookie("serviceToken", "")
+
+	fresh, err := a.exchange(ctx, opt)
 	if err != nil {
+		// 换票没成功（多为断网 / 限流）：把旧票放回去，别让客户端变成「无票」状态，
+		// 上层会保留登录态并等下一次再续。
+		a.Client.SetCookie("serviceToken", cur.ServiceToken)
 		return cur, err
 	}
 	if fresh.ServiceToken == "" {
+		a.Client.SetCookie("serviceToken", cur.ServiceToken)
 		return cur, &APIError{Stage: "续期", Message: "换票没有拿到 serviceToken"}
 	}
 
+	now := time.Now().Unix()
 	saved, cerr := a.Store.Patch(func(s *config.Session) {
 		s.ServiceToken = fresh.ServiceToken
+		s.TokenUpdatedAt = now
 		if fresh.PassToken != "" {
 			s.PassToken = fresh.PassToken
 		}
@@ -686,13 +838,15 @@ func (a *Auth) RenewSession(ctx context.Context) (config.Session, error) {
 		s.LastError = ""
 	})
 	if cerr != nil {
+		a.Client.SetCookie("serviceToken", fresh.ServiceToken)
 		return saved, cerr
 	}
+	// 内存 jar 立即换成新票，旧票据从此不再出现在任何请求里
 	a.Client.SetCookie("serviceToken", saved.ServiceToken)
+	a.Client.SetCookie("deviceId", dev)
 	a.emit("auth:renewed", map[string]any{"session": Public(saved)})
 	return saved, nil
 }
-
 
 // fillProfile 尽力补昵称与头像，失败不影响登录。
 func (a *Auth) fillProfile(ctx context.Context, sess *config.Session) {
@@ -727,13 +881,14 @@ func (a *Auth) AdoptCookies(ctx context.Context, cookies map[string]string) (con
 	a.mu.Unlock()
 
 	sess := config.Session{
-		UserID:       cookies["userId"],
-		CUserID:      cookies["cUserId"],
-		ServiceToken: cookies["serviceToken"],
-		PassToken:    cookies["passToken"],
-		Ssecurity:    cookies["ssecurity"],
-		LastSyncAt:   time.Now().Unix(),
-		LoginMode:    "web",
+		UserID:         cookies["userId"],
+		CUserID:        cookies["cUserId"],
+		ServiceToken:   cookies["serviceToken"],
+		PassToken:      cookies["passToken"],
+		Ssecurity:      cookies["ssecurity"],
+		LastSyncAt:     time.Now().Unix(),
+		TokenUpdatedAt: time.Now().Unix(),
+		LoginMode:      "web",
 	}
 	a.fillProfile(ctx, &sess)
 	return a.finish(seq, sess), nil

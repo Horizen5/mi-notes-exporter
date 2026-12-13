@@ -30,6 +30,21 @@ func DecodeJSON(raw []byte) (map[string]any, error) {
 	return v, nil
 }
 
+// DecodeJSONAny 解析任意 JSON（对象或数组），同样用 UseNumber 保精度。
+// 笔记详情里的 setting 有时是一段被转义的 JSON 字符串，里面既可能是对象也可能是数组。
+func DecodeJSONAny(raw []byte) (any, error) {
+	s := strings.TrimSpace(string(raw))
+	s = strings.TrimPrefix(s, "&&&START&&&")
+	s = strings.TrimPrefix(s, "&&&END&&&")
+	var v any
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
 // Get 按路径取子对象，路径每段可以是对象键或数组下标。
 func Get(v any, path ...string) any {
 	cur := v

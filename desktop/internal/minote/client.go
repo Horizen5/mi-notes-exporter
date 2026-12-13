@@ -15,22 +15,27 @@ import (
 
 // 已验证过的接口地址。改动前先跑 --selftest 里的接口探针。
 const (
-	BaseIMi      = "https://i.mi.com"
-	BaseAccount  = "https://account.xiaomi.com"
-	PathIndex    = "/note/full/page/"
-	PathNote     = "/note/note/%s/"
-	PathNoteAlt  = "/note/detail?id=%s"
-	PathImage    = "/note/note/image/%s"
-	PathProfile  = "/api/user/profile"
+	BaseIMi     = "https://i.mi.com"
+	BaseAccount = "https://account.xiaomi.com"
+	PathIndex   = "/note/full/page/"
+	PathNote    = "/note/note/%s/"
+	PathNoteAlt = "/note/detail?id=%s"
+	// PathFileFull 是笔记图片的真接口：/?type=note_img&fileid=<fileId>，
+	// 命中后 302 跳到小米 CDN。原来猜的 /note/note/image/%s 一直 404，
+	// 界面上的「图片缓存」才长期停在 0。
+	PathFileFull = "/file/full"
+	// PathImage 只作兜底：老版本库里存过这种相对写法，别让它直接失效。
+	PathImage   = "/note/note/image/%s"
+	PathProfile = "/api/user/profile"
 	// PathUsersCard 是账号资料的真接口。注意域名是 api.account.xiaomi.com，
 	// 写成 account.xiaomi.com/pass/usersCard 只会拿回登录页 HTML。
 	PathUsersCard = "https://api.account.xiaomi.com/pass/usersCard?ids="
-	PathService  = "/pass/serviceLogin"
-	PathQRLogin  = "/longPolling/loginUrl"
-	QRServiceID  = "i.mi.com"
-	DefaultUA    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
-	pageSize     = 200
-	maxIndexPage = 200
+	PathService   = "/pass/serviceLogin"
+	PathQRLogin   = "/longPolling/loginUrl"
+	QRServiceID   = "i.mi.com"
+	DefaultUA     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+	pageSize      = 200
+	maxIndexPage  = 200
 )
 
 // APIError 带上阶段、HTTP 状态码与小米业务码，出问题时日志能直接定位。
@@ -220,8 +225,59 @@ func (c *Client) absorb(resp *http.Response) {
 	}
 }
 
+// ReqOpt 控制「这一次请求带哪些 Cookie」，不复用共享 jar 的默认行为。
+//
+// 为什么需要它：jar 里可能还留着上一个账号（或上一张已经作废）的
+// passToken / userId / serviceToken。申请二维码时如果把它们一起发过去，
+// 小米会走静默登录分支，回一个 code=0 + location 的响应，里面根本没有
+// callback —— 于是「响应里没有 callback，无法申请二维码」。
+type ReqOpt struct {
+	// NoCookie 完全不发 Cookie 头，也不回收响应的 Set-Cookie。
+	// 申请二维码必须走这条，服务端才会稳定返回 70016 + callback/qs/_sign。
+	NoCookie bool
+	// Cookies 显式指定本次请求的 Cookie，覆盖 jar 里的同名项。
+	// 静默续期用它精确控制 userId / cUserId / passToken / deviceId。
+	Cookies map[string]string
+}
+
+// isolated 表示这次请求是「刻意构造的握手 / 换票」，不该再触发自动续期，
+// 否则续期内部再撞 401 会递归。
+func (o ReqOpt) isolated() bool { return o.NoCookie || len(o.Cookies) > 0 }
+
+// cookieHeaderFor 按选项拼出本次请求的 Cookie 头。
+func (c *Client) cookieHeaderFor(opt ReqOpt) string {
+	if opt.NoCookie {
+		return ""
+	}
+	if len(opt.Cookies) == 0 {
+		return c.CookieHeader()
+	}
+	names := make([]string, 0, len(opt.Cookies))
+	for k, v := range opt.Cookies {
+		if v != "" {
+			names = append(names, k)
+		}
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for i, n := range names {
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		b.WriteString(n)
+		b.WriteString("=")
+		b.WriteString(opt.Cookies[n])
+	}
+	return b.String()
+}
+
 // Request 发起一次请求，自动带 Cookie 与浏览器头。
 func (c *Client) Request(ctx context.Context, method, rawURL string, body io.Reader, headers map[string]string) (*http.Response, error) {
+	return c.RequestOpt(ctx, method, rawURL, body, headers, ReqOpt{})
+}
+
+// RequestOpt 同 Request，但 Cookie 行为由 opt 决定。
+func (c *Client) RequestOpt(ctx context.Context, method, rawURL string, body io.Reader, headers map[string]string, opt ReqOpt) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
 	if err != nil {
 		return nil, err
@@ -229,7 +285,7 @@ func (c *Client) Request(ctx context.Context, method, rawURL string, body io.Rea
 	req.Header.Set("User-Agent", DefaultUA)
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 	req.Header.Set("Accept", "application/json, text/plain, */*")
-	if h := c.CookieHeader(); h != "" {
+	if h := c.cookieHeaderFor(opt); h != "" {
 		req.Header.Set("Cookie", h)
 	}
 	for k, v := range headers {
@@ -239,18 +295,28 @@ func (c *Client) Request(ctx context.Context, method, rawURL string, body io.Rea
 	if err != nil {
 		return nil, &APIError{Stage: "network", Message: err.Error(), URL: rawURL}
 	}
-	c.absorb(resp)
+	// 无 Cookie 的握手请求不回收 Set-Cookie：否则又把票种回了 jar，
+	// 下一次刷新二维码继续走静默登录分支。
+	if !opt.NoCookie {
+		c.absorb(resp)
+	}
 	return resp, nil
 }
 
-// GetJSON 取 JSON。HTTP 401 / {"R":401} / 70016 一律先静默续期，再重试同一次请求；
+// GetJSON 取 JSON。HTTP 401 / {"R":401} 一律先静默续期，再重试同一次请求；
 // 只有续期本身也被拒（passToken 失效、需要人工验证）才把错误抛上去标过期。
 func (c *Client) GetJSON(ctx context.Context, rawURL string, headers map[string]string) (map[string]any, *http.Response, error) {
+	return c.GetJSONOpt(ctx, rawURL, headers, ReqOpt{})
+}
+
+// GetJSONOpt 同 GetJSON，但可以指定 Cookie 策略。
+// NoCookie / 显式 Cookies 的请求属于握手与换票，跳过自动续期。
+func (c *Client) GetJSONOpt(ctx context.Context, rawURL string, headers map[string]string, opt ReqOpt) (map[string]any, *http.Response, error) {
 	before := c.Cookie("serviceToken")
-	obj, resp, err := c.getJSONOnce(ctx, rawURL, headers)
+	obj, resp, err := c.getJSONOnce(ctx, rawURL, headers, opt)
 	err = authEnvelopeError(obj, resp, err)
 
-	if err == nil || !IsAuthFailure(err) || ctx.Value(renewCtxKey{}) != nil {
+	if err == nil || !IsAuthFailure(err) || opt.isolated() || ctx.Value(renewCtxKey{}) != nil {
 		return obj, resp, err
 	}
 
@@ -265,7 +331,7 @@ func (c *Client) GetJSON(ctx context.Context, rawURL string, headers map[string]
 		return nil, resp, &APIError{Stage: "续期", Message: "续期没成功：" + err.Error(), Base: rerr}
 	}
 
-	obj, resp, err = c.getJSONOnce(ctx, rawURL, headers)
+	obj, resp, err = c.getJSONOnce(ctx, rawURL, headers, opt)
 	err = authEnvelopeError(obj, resp, err)
 	if err != nil && IsAuthFailure(err) {
 		// 续期成功但接口仍然拒绝：凭据彻底作废
@@ -273,6 +339,14 @@ func (c *Client) GetJSON(ctx context.Context, rawURL string, headers map[string]
 			Message: "续期后仍被拒绝，需要重新登录", Base: err}
 	}
 	return obj, resp, err
+}
+
+// RenewNow 供「不走 GetJSON 的调用方」主动续期一次，例如图片下载。
+//
+// 图片走的是二进制响应，没法套 GetJSON 的 401 拦截器，所以那边自己识别 401
+// 后调用这里换票，再用新票把同一张图重试一次。
+func (c *Client) RenewNow(ctx context.Context) error {
+	return c.renewSession(ctx, "")
 }
 
 // renewSession 串行化续期：并发同步时多个 401 只会换一次票。
@@ -312,8 +386,8 @@ func authCode(err error) string {
 }
 
 // getJSONOnce 是单次请求 + 解析，不含任何续期逻辑。
-func (c *Client) getJSONOnce(ctx context.Context, rawURL string, headers map[string]string) (map[string]any, *http.Response, error) {
-	resp, err := c.Request(ctx, http.MethodGet, rawURL, nil, headers)
+func (c *Client) getJSONOnce(ctx context.Context, rawURL string, headers map[string]string, opt ReqOpt) (map[string]any, *http.Response, error) {
+	resp, err := c.RequestOpt(ctx, http.MethodGet, rawURL, nil, headers, opt)
 	if err != nil {
 		return nil, nil, err
 	}

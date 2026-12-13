@@ -102,6 +102,16 @@ func LegacyAvatarPath() string {
 	}
 	return filepath.Join(lad, "MiHealthOffline", "config", "user_avatar.jpg")
 }
+
+// LegacySyncConfig 是兄弟工具 MiHealth Offline 的凭据文件。
+// 只在本地 passToken 为空时以只读方式探测一次，把还有效的 passToken 借过来免扫码。
+func LegacySyncConfig() string {
+	lad := os.Getenv("LOCALAPPDATA")
+	if lad == "" {
+		return ""
+	}
+	return filepath.Join(lad, "MiHealthOffline", "config", "sync_config.json")
+}
 func (l Layout) AppSettings() string {
 	return filepath.Join(l.ConfigDir(), "app_settings.json")
 }
