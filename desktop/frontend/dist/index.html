@@ -222,6 +222,26 @@ html[data-theme="dark"] .readHead{background:transparent}
 .doc .miss,.doc .empty{color:var(--warn);font-size:13px}
 .doc blockquote{margin:10px 0;padding:8px 12px;border-left:2px solid var(--accent);background:var(--accent-soft);border-radius:0 8px 8px 0;color:var(--ink-2)}
 
+/* ---------- 正文链接 ----------
+   识别出来的网址默认长得像正文的一部分（虚线），按住 Ctrl 才变成可点，
+   避免阅读时误点跳走。 */
+.doc a.note-link{
+  color:var(--accent-ink);text-decoration:underline;text-decoration-style:dashed;
+  text-underline-offset:3px;text-decoration-color:rgba(255,106,31,.45);cursor:text;
+}
+body.ctrl-down .doc a.note-link{
+  cursor:pointer;text-decoration-style:solid;text-decoration-color:var(--accent);
+}
+.linkMenu{
+  position:fixed;z-index:130;min-width:156px;padding:4px;
+  background:var(--panel);border:1px solid var(--line-2);border-radius:10px;box-shadow:var(--shadow-lg);
+}
+.linkMenu button{
+  width:100%;text-align:left;padding:7px 10px;border-radius:7px;font-size:12.5px;color:var(--ink-2);
+  display:block;
+}
+.linkMenu button:hover{background:var(--panel-2);color:var(--ink)}
+
 /* ---------- 图片预览 ----------
    点正文里的图放大看原图。用同一个 src，不做额外请求：
    浏览器缓存已经解过码，再画一次很快，清晰度也是原图。 */
@@ -418,7 +438,7 @@ html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);backgroun
         </svg>
       </span>
       <span>MiNotes Offline</span>
-      <span class="ver">v1.13.7</span>
+      <span class="ver">v1.13.8</span>
     </div>
     <div class="spacer"></div>
     <div class="ctls">
@@ -651,7 +671,7 @@ html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);backgroun
         </div>
       </div>
       <div class="result" style="margin-top:4px">
-        <b>MiNotes Offline v1.13.7</b> · MIT License · 非官方开源工具<br>
+        <b>MiNotes Offline v1.13.8</b> · MIT License · 非官方开源工具<br>
         云端只读同步；私密笔记解密全部在本机完成。
       </div>
     </div>
@@ -768,6 +788,12 @@ html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);backgroun
 </div>
 
 <div class="toasts" id="toasts"></div>
+
+<!-- 正文链接的右键小菜单 -->
+<div class="linkMenu" id="linkMenu" hidden>
+  <button id="lmOpen">在默认浏览器打开</button>
+  <button id="lmCopy">复制链接</button>
+</div>
 
 <script>
 /* =========================================================
@@ -1368,10 +1394,117 @@ function accountMainAction() {
   syncToggle();
 }
 
+/* ---------- 正文链接 ----------
+   只认明确的 http(s):// 或独立 www. 开头。遇到空白（含 nbsp）、CJK 汉字、全角标点
+   立刻截断，所以版本号（0.0.8beta）、文件名（note.db）、密码（1qaz@wsx）
+   都不会被当成网址。 */
+const URL_CANDIDATE_RE = /(?<![A-Za-z0-9._-])(?:https?:\/\/|www\.)[^\s<>\[\]{}|\\^`'"\u00a0\u3000-\u303F\u4E00-\u9FFF\uFF00-\uFFEF]+/g;
+
+function cleanMatchedURL(raw) {
+  let s = raw;
+  for (;;) {
+    let next = s.replace(/[.,;:?!'"`\]。，！？；：、）】”’〉》」『』]+$/g, "");
+    // 括号平衡：只有右括号多于左括号时才剥掉末尾右括号（保留维基百科类成对括号）
+    if (next.endsWith(")")) {
+      const open = (next.match(/\(/g) || []).length;
+      const close = (next.match(/\)/g) || []).length;
+      if (close > open) next = next.slice(0, -1);
+    }
+    if (next === s) break;
+    s = next;
+  }
+  return s;
+}
+
+function toSafeHref(displayURL) {
+  const candidate = /^https?:\/\//i.test(displayURL) ? displayURL : ("https://" + displayURL);
+  try {
+    const u = new URL(candidate);
+    if (u.protocol === "http:" || u.protocol === "https:") return u.href;
+  } catch (e) {}
+  return "";
+}
+
+// TreeWalker 只负责「找出哪些文本节点里有网址」，替换统一放后面做。
+// 边遍历边改 DOM 会让 walker 的位置失效，后面的节点直接被跳过。
+function linkifyDoc(root) {
+  if (!root) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const targets = [];
+  let node;
+  while ((node = walker.nextNode())) {
+    if (!node.nodeValue || !/(?:https?:\/\/|www\.)/i.test(node.nodeValue)) continue;
+    if (node.parentElement && node.parentElement.closest("a,code,pre,script,style")) continue;
+    targets.push(node);
+  }
+  for (const textNode of targets) {
+    const text = textNode.nodeValue;
+    URL_CANDIDATE_RE.lastIndex = 0;
+    let m;
+    let last = 0;
+    const frag = document.createDocumentFragment();
+    let changed = false;
+    while ((m = URL_CANDIDATE_RE.exec(text)) !== null) {
+      const raw = m[0];
+      const cleaned = cleanMatchedURL(raw);
+      const href = cleaned ? toSafeHref(cleaned) : "";
+      if (!href) continue;
+      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+      const a = document.createElement("a");
+      a.className = "note-link";
+      a.href = href;
+      a.dataset.url = href;
+      a.title = "Ctrl + 点击在默认浏览器打开（或右键操作）";
+      a.textContent = cleaned;
+      frag.appendChild(a);
+      last = m.index + cleaned.length;
+      URL_CANDIDATE_RE.lastIndex = last;
+      changed = true;
+    }
+    if (!changed) continue;
+    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    textNode.parentNode.replaceChild(frag, textNode);
+  }
+}
+
+// 外链一律交给系统浏览器：WebView 里绝不能自己跳，否则整页应用会被导航走。
+function openExternal(url) {
+  if (!url) return;
+  const api = App();
+  if (api && api.OpenExternalURL) {
+    Promise.resolve(api.OpenExternalURL(url)).catch((e) => toast("打开链接失败：" + human(e), "err"));
+    return;
+  }
+  window.open(url, "_blank", "noopener");
+}
+
+let linkMenuURL = "";
+function showLinkMenu(url, x, y) {
+  const box = $("#linkMenu");
+  if (!box || !url) return;
+  linkMenuURL = url;
+  box.style.left = x + "px";
+  box.style.top = y + "px";
+  box.hidden = false;
+  // 先显示再量，hidden 元素量不出宽高；贴着屏幕边缘时往里挪
+  const w = box.offsetWidth, h = box.offsetHeight;
+  const left = Math.max(8, Math.min(x, window.innerWidth - w - 8));
+  const top = Math.max(8, Math.min(y, window.innerHeight - h - 8));
+  box.style.left = left + "px";
+  box.style.top = top + "px";
+}
+
+function hideLinkMenu() {
+  const box = $("#linkMenu");
+  if (box) box.hidden = true;
+  linkMenuURL = "";
+}
+
 /* ---------- 阅读器 ---------- */
 async function openNote(id) {
   const api = App();
   if (!api) return;
+  hideLinkMenu(); // 换笔记时旧的链接菜单已经没意义
   try {
     const v = await api.GetNote(id);
     state.note = v;
@@ -1388,7 +1521,10 @@ async function openNote(id) {
     if (n.private) chips.push(`<span class="chip priv">${ico("lock")}${n.decrypted ? "私密已解密" : "私密未解密"}</span>`);
     if (n.source && n.source !== "cloud") chips.push(`<span class="chip">本地导入</span>`);
     $("#readMeta").innerHTML = chips.join("");
-    $("#doc").innerHTML = v.html || '<p class="empty">（正文为空）</p>';
+    const docEl = $("#doc");
+    docEl.innerHTML = v.html || '<p class="empty">（正文为空）</p>';
+    // 只动渲染出来的 DOM，数据库和导出的 Markdown 一律不碰
+    linkifyDoc(docEl);
     // 标题和正文在同一个滚动容器里，复位只需要动 readBody
     $("#readBody").scrollTop = 0;
     // 只是把选中态挪到这张卡片上，不必重建整个列表
@@ -1808,6 +1944,13 @@ function bindNativeFeel() {
   }, true);
   document.addEventListener("contextmenu", (e) => {
     const t = e.target;
+    // 正文链接右键走自己的小菜单，其它地方维持原来的「禁掉系统菜单」
+    const link = t.closest ? t.closest("a.note-link") : null;
+    if (link) {
+      e.preventDefault();
+      showLinkMenu(link.dataset.url || link.getAttribute("href") || "", e.clientX, e.clientY);
+      return;
+    }
     if (t.closest("input,textarea")) return;
     const sel = String(window.getSelection ? window.getSelection() : "");
     if (t.closest(".doc") && sel.trim()) return;
@@ -1932,7 +2075,9 @@ function bindEvents() {
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#q").focus(); $("#q").select(); }
     if (e.key === "Escape") {
-      // 预览层盖在弹窗之上，先关它
+      // 层级从低到高：链接菜单 → 图片预览 → 弹窗
+      const menu = $("#linkMenu");
+      if (menu && !menu.hidden) { hideLinkMenu(); return; }
       const lb = $("#lightbox");
       if (lb && !lb.hidden) { closeLightbox(); return; }
       const open = $$(".overlay").find((o) => !o.hidden);
@@ -1943,10 +2088,58 @@ function bindEvents() {
   const docBox = $("#doc");
   if (docBox) {
     docBox.addEventListener("click", (e) => {
+      // 链接优先：必须先拦下默认行为，WebView 里绝不允许站内导航
+      const a = e.target.closest("a.note-link");
+      if (a) {
+        e.preventDefault();
+        const url = a.dataset.url || a.getAttribute("href") || "";
+        if (e.ctrlKey || e.metaKey) {
+          openExternal(url);
+          return;
+        }
+        // 正在划选复制文字时不打扰
+        if (!String(window.getSelection() || "").trim()) {
+          toast("按住 Ctrl + 点击在浏览器打开，或右键该链接", "info");
+        }
+        return;
+      }
       const img = e.target.closest("img.att");
       if (img) openLightbox(img.getAttribute("src"));
     });
   }
+  // 右键小菜单的两个动作
+  const lmOpen = $("#lmOpen"), lmCopy = $("#lmCopy");
+  if (lmOpen) {
+    lmOpen.onclick = () => {
+      const url = linkMenuURL;
+      hideLinkMenu();
+      openExternal(url);
+    };
+  }
+  if (lmCopy) {
+    lmCopy.onclick = async () => {
+      const url = linkMenuURL;
+      hideLinkMenu();
+      if (!url) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        toast("链接已复制", "ok");
+      } catch (err) {
+        toast("复制失败，可选中链接手动复制", "warn");
+      }
+    };
+  }
+  // 点空白处收菜单（捕获阶段，避免被其他 handler 吞掉）
+  document.addEventListener("pointerdown", (e) => {
+    const box = $("#linkMenu");
+    if (box && !box.hidden && !e.target.closest("#linkMenu")) hideLinkMenu();
+  }, true);
+  // Ctrl 状态跟随键盘：按下变手型，松开恢复文本光标；窗口失焦一律清掉，
+  // 否则切走再回来会一直显示成可点状态。
+  const syncCtrl = (e) => document.body.classList.toggle("ctrl-down", !!(e.ctrlKey || e.metaKey));
+  document.addEventListener("keydown", syncCtrl, true);
+  document.addEventListener("keyup", syncCtrl, true);
+  window.addEventListener("blur", () => document.body.classList.remove("ctrl-down"));
   const lbBox = $("#lightbox");
   if (lbBox) {
     // 只有点到遮罩才关，点在图上不关：用户可能想凑近看某块细节
