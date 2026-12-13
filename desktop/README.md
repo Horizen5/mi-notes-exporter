@@ -2,7 +2,7 @@
 
 Windows 上的小米笔记离线工作台：本地优先浏览、全文检索、批量导出，外加一条「私密笔记解密」的通路。非官方开源工具，MIT 授权。
 
-![版本](https://img.shields.io/badge/版本-v1.13.2-1d76db)
+![版本](https://img.shields.io/badge/版本-v1.13.3-1d76db)
 ![License](https://img.shields.io/badge/License-MIT-2ea44f)
 ![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
@@ -83,12 +83,20 @@ Windows 上的小米笔记离线工作台：本地优先浏览、全文检索、
 wails build -clean -ldflags="-s -w"
 ```
 
-零 CGO：SQLite 用 `modernc.org/sqlite`，产物是单个 exe。输出在 `build\bin\MiNotesOffline_v1.13.2.exe`。
+零 CGO：SQLite 用 `modernc.org/sqlite`，产物是单个 exe。输出在 `build\bin\`。
+
+本机自用想要官方图标，把图放进 `desktop\.local-assets\mi-icons\`（已被 `.gitignore` 排除），然后跑：
+
+```powershell
+pwsh -File desktop\scripts\build_local.ps1 -Clean
+```
+
+脚本先备份仓库里的原创图标，临时覆盖三处构建输入，编译结束（包括编译失败）在 finally 里还原，最后调 `check_icons.ps1` 确认没有官方图混进被跟踪的文件。提交前也可以单独跑一次这个检查。目录里每个文件叫什么，见 `.local-assets\mi-icons\README.txt`。
 
 自检（不建窗口，纯控制台）：
 
 ```bash
-MiNotesOffline_v1.13.2.exe --selftest
+MiNotesOffline_v1.13.3.exe --selftest
 ```
 
 会检查数据目录、凭据加密、本地库读写、时间戳精度、私密笔记解密、四档标题、三种导出。退出码非 0 表示有失败项。
@@ -120,7 +128,7 @@ frontend\dist\index.html  单文件前端（内联 CSS/JS，避免子资源加�
 - 只读取用户自己的笔记数据，不写云端、不修改远端内容。
 - 凭据用 AES-256-GCM 加密，密钥由本机标识派生；换一台电脑解不开。
 - 私密笔记的解密全部在本机完成，不上传任何密文或密钥。
-- 仓库不含任何官方素材：图标是自绘图形（`scripts/gen_icons.py` 可重跑），想换图标直接替换 `build\windows\icon.ico` 与 `build\appicon.png`。
+- 仓库不含任何官方素材：桌面端和扩展的图标都由 `scripts/gen_icons.py` 生成。本机自用要套官方图标，走 `scripts/build_local.ps1`，它只在编译期间覆盖，结束后还原，不会进提交。
 - 请自行遵守小米账号的服务条款，不要把这套工具用于批量抓取他人数据。
 
 ## 已知限制
