@@ -71,7 +71,21 @@ def main():
     final.save(os.path.join(ROOT, "frontend", "dist", "appicon.png"))
     icons = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
     final.save(os.path.join(BUILD, "windows", "icon.ico"), sizes=[(s, s) for s in icons])
-    print("wrote build/appicon.png, build/windows/icon.ico, frontend/dist/appicon.png")
+    written = ["build/appicon.png", "build/windows/icon.ico", "frontend/dist/appicon.png"]
+
+    # 浏览器扩展图标用同一套原创视觉，保证仓库里不出现第二套品牌图。
+    # 仓库结构不完整（只拷了 desktop 目录）时跳过，不影响桌面端构建。
+    ext = os.path.join(os.path.dirname(ROOT), "icons")
+    if os.path.isdir(ext):
+        for size in (16, 48, 128):
+            final.resize((size, size), Image.LANCZOS).convert("RGBA").save(
+                os.path.join(ext, "icon%d.png" % size))
+            written.append("icons/icon%d.png" % size)
+        final.resize((128, 128), Image.LANCZOS).convert("RGBA").save(
+            os.path.join(ext, "mi_note.png"))
+        written.append("icons/mi_note.png")
+
+    print("wrote " + ", ".join(written))
 
 
 if __name__ == "__main__":

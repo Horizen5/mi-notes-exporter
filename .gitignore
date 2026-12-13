@@ -32,3 +32,7 @@ import_tmp/
 node_modules/
 .idea/
 .vscode/
+
+# 本地专属素材：小米官方图标原图只留在本机，绝不入库。
+# 本地编译用 desktop/scripts/build_local.ps1 临时覆盖，结束时还原。
+.local-assets/
