@@ -116,6 +116,12 @@ func (l Layout) AppSettings() string {
 	return filepath.Join(l.ConfigDir(), "app_settings.json")
 }
 
+// FolderLockPath 是隐私锁配置。单独一个文件是为了不让 SaveSettings
+// （整份 app_settings.json 覆盖写）把锁状态顺手抹掉。
+func (l Layout) FolderLockPath() string {
+	return filepath.Join(l.ConfigDir(), "folder_lock.json")
+}
+
 // Ensure 建好所有子目录。
 func (l Layout) Ensure() error {
 	for _, d := range []string{l.ConfigDir(), l.DataDir(), l.ImagesDir(), l.WebviewDir()} {

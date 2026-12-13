@@ -384,6 +384,15 @@ const NoteListLimit = 20000
 // 列名与方向都用白名单映射，不把前端字符串直接拼进 SQL。
 // 返回的 truncated 表示命中条数超过 NoteListLimit，前端需要提示「仅展示前 N 条」。
 func (d *DB) NotesInFolder(folderID, query, sortBy, order string) ([]NoteMeta, bool, error) {
+	return d.NotesInFolderFiltered(folderID, query, sortBy, order, nil)
+}
+
+// NotesInFolderFiltered 在 NotesInFolder 的基础上屏蔽一批文件夹。
+//
+// 只在「全部笔记」或全局搜索时生效：点进某个具体文件夹时，
+// 是否给数据由 App 层判断（加锁的文件夹整列都不返回），不必在这里再过滤一遍。
+// 参数全部走占位符，不拼字符串。
+func (d *DB) NotesInFolderFiltered(folderID, query, sortBy, order string, excludeFolders []string) ([]NoteMeta, bool, error) {
 	col, dir := listSort(sortBy, order)
 
 	var sb strings.Builder
@@ -393,6 +402,11 @@ func (d *DB) NotesInFolder(folderID, query, sortBy, order string) ([]NoteMeta, b
 	if folderID != "" && folderID != "all" {
 		sb.WriteString(` and n.folder_id=?`)
 		args = append(args, folderID)
+	} else if len(excludeFolders) > 0 {
+		sb.WriteString(` and n.folder_id not in (` + placeholders(len(excludeFolders)) + `)`)
+		for _, id := range excludeFolders {
+			args = append(args, id)
+		}
 	}
 	if q := strings.TrimSpace(query); q != "" {
 		sb.WriteString(` and (n.title like ? or n.plain like ? or n.content like ?)`)
