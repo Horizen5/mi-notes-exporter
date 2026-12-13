@@ -67,15 +67,19 @@
   const mockSortOrder = qs.get("order") === "asc" ? "asc" : "desc";
 
   const bootstrap = () => ({
-    version: "1.13.8",
+    version: "1.13.9",
     stats: { notes: 128, private: 6, folders: 4, images: 87, lastSync: Math.floor((now - 7200e3) / 1000), dbBytes: 2457600, localOnly: 6 },
     session: liveSession(),
     settings: { exportDir: "D:\\Obsidian\\inbox", concurrency: 4, throttleMs: 120, imageFolder: "images", theme: "light", titleStyle: "placeholder", customDataDir: "", lastExportMode: "merge", lastExportAt: 0, syncRange: "latest10", syncFolder: "", sortBy: mockSortBy, sortOrder: mockSortOrder },
+    lock: mockLock,
     folders: folders,
     dataDir: "C:\\Users\\Administrator\\AppData\\Local\\MiNotesOffline",
     dbPath: "C:\\Users\\Administrator\\AppData\\Local\\MiNotesOffline\\data\\notes.db",
     adb: true,
   });
+
+  // 演示模式下的隐私锁状态：截图时能验证锁标、设置区块与解锁弹窗
+  let mockLock = { hasPassword: false, unlocked: false, lockedFolders: [] };
 
   const api = {
     Bootstrap: async () => bootstrap(),
@@ -120,6 +124,26 @@
     ADBPull: async () => ({ message: "导入 128 条（私密 6 条，解开 6 条），图片 87 张", notes: 128, private: 6, decrypted: 6, images: 87 }),
     MigrateDataDir: async (p) => p,
     ReloadDB: async () => bootstrap(),
+    LockStatus: async () => mockLock,
+    SetLockPassword: async (oldPwd, newPwd) => {
+      const on = !!newPwd;
+      mockLock = { hasPassword: on, unlocked: on, lockedFolders: on ? mockLock.lockedFolders : [] };
+      return mockLock;
+    },
+    SetFolderLocked: async (id, locked) => {
+      const set = new Set(mockLock.lockedFolders || []);
+      if (locked) set.add(id); else set.delete(id);
+      mockLock = Object.assign({}, mockLock, { lockedFolders: Array.from(set) });
+      return mockLock;
+    },
+    UnlockFolders: async () => {
+      mockLock = Object.assign({}, mockLock, { unlocked: true });
+      return mockLock;
+    },
+    LockNow: async () => {
+      mockLock = Object.assign({}, mockLock, { unlocked: false });
+      return mockLock;
+    },
     RestartApp: async () => {},
   };
 
