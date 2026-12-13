@@ -2,7 +2,7 @@
 
 Windows 上的小米笔记离线工作台：本地优先浏览、全文检索、批量导出，外加一条「私密笔记解密」的通路。非官方开源工具，MIT 授权。
 
-![版本](https://img.shields.io/badge/版本-v1.13.3-1d76db)
+![版本](https://img.shields.io/badge/版本-v1.13.9-1d76db)
 ![License](https://img.shields.io/badge/License-MIT-2ea44f)
 ![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
@@ -26,6 +26,7 @@ Windows 上的小米笔记离线工作台：本地优先浏览、全文检索、
 - **左栏**：全部笔记、未分类、自建文件夹、私密笔记，各自带条数。
 - **中栏**：标题与正文的秒级搜索，笔记卡片显示修改时间、图片数与私密徽标。
 - **右栏**：图文阅读器，直接读本地缓存的原图；标题按「真实标题 / 四档占位样式」渲染，一键复制 Markdown。
+- **隐私锁与网址跳转**：右键文件夹可设本地隐私锁，正文网址支持 Ctrl + 点击在默认浏览器打开。
 
 ![工作台](../docs/images/desktop-workbench.png)
 
@@ -96,7 +97,7 @@ pwsh -File desktop\scripts\build_local.ps1 -Clean
 自检（不建窗口，纯控制台）：
 
 ```bash
-MiNotesOffline_v1.13.3.exe --selftest
+MiNotesOffline_v1.13.9.exe --selftest
 ```
 
 会检查数据目录、凭据加密、本地库读写、时间戳精度、私密笔记解密、四档标题、三种导出。退出码非 0 表示有失败项。

@@ -26,7 +26,7 @@
 
 ### 下载
 
-桌面客户端：**[MiNotesOffline_v1.13.2.exe](https://github.com/Horizen5/mi-notes-exporter/releases/download/v1.13.2/MiNotesOffline_v1.13.2.exe)** · 15.5 MB · Windows 10/11 · 免安装，双击即用
+桌面客户端：**[MiNotesOffline_v1.13.9.exe](https://github.com/Horizen5/mi-notes-exporter/releases/download/v1.13.9/MiNotesOffline_v1.13.9.exe)** · 15.7 MB · Windows 10/11 · 免安装，双击即用
 
 全部产物在 [Releases](https://github.com/Horizen5/mi-notes-exporter/releases) 页：桌面端 exe、Chrome 扩展 zip、root 脚本 zip。
 
@@ -92,12 +92,12 @@ cd desktop
 wails build -clean -ldflags="-s -w"
 ```
 
-需要 Go 1.26+、Wails CLI v2、WebView2 运行时（Win10/11 自带）。产物在 `desktop/build/bin/MiNotesOffline_v1.13.3.exe`。
+需要 Go 1.26+、Wails CLI v2、WebView2 运行时（Win10/11 自带）。产物在 `desktop/build/bin/MiNotesOffline_v1.13.9.exe`。
 
 想确认登录通道通不通，跑这行的无窗口自检（只发 HTTP，不弹界面）：
 
 ```bash
-MiNotesOffline_v1.13.3.exe --probe-qr
+MiNotesOffline_v1.13.9.exe --probe-qr
 ```
 
 它会先向账号服务要一次官方回调参数，再申请二维码，打出 callback、二维码地址、图片字节数与结果；出现 `10025 Callback连接不合法` 会原样报出来。
@@ -481,6 +481,26 @@ flowchart LR
 两代的图片都指向 `files/attachment/` 里同名的文件，`export.py` 会统一归一化后按位置内联。
 
 ## 📋 更新日志
+
+### v1.13.9
+- 左栏普通文件夹支持右键加锁，设置页统一管理密码：解一个即全解，重启全部上锁
+- 加锁文件夹在解锁前不进列表、不进搜索、不进导出，后端逐入口拦截
+- 修复「打开目录」点了没反应，以及取消目录选择框报 `shellItem is nil`
+
+### v1.13.8
+- 正文里的 http(s):// 与 www. 网址自动识别，中文粘连、版本号与文件名不会误判
+- Ctrl + 左键或右键菜单交给系统默认浏览器打开，站内不导航
+
+### v1.13.7
+- 同步期间滚动、阅读、搜索时冻结第二栏，顶部提示条攒变化，读数不再被顶走
+- 阅读器图片支持点击放大，Esc 或点遮罩关闭
+- 图片索引改为按需加载，补三个列表排序索引，停止同步立即响应
+
+### v1.13.4 – v1.13.6
+- 中栏支持按修改时间 / 创建时间正倒序切换
+- 图文改为同一事务入库，图片走原图接口并优先补全缺图
+- 左栏改用事件委托，同步过程中点击不再失效
+- 仓库只留原创图标，本地自用构建临时套官方图标
 
 ### v1.13.3
 - 全窗默认禁止划选与右键菜单，只有阅读器正文和输入框可以选中、粘贴，拖拽一律拦掉，去掉网页套壳感
