@@ -110,6 +110,11 @@ create table if not exists notes(
 );
 create index if not exists idx_notes_folder on notes(folder_id);
 create index if not exists idx_notes_modified on notes(modified_at desc);
+create index if not exists idx_notes_created on notes(created_at desc);
+-- 列表的两种排序都带 folder_id 过滤，复合索引让 order by 直接走索引，
+-- 免得每次切文件夹都全表扫一遍再排序。
+create index if not exists idx_notes_folder_modified on notes(folder_id, modified_at desc, id desc);
+create index if not exists idx_notes_folder_created on notes(folder_id, created_at desc, id desc);
 create table if not exists images(
   note_id text not null,
   file_id text not null,
@@ -396,7 +401,14 @@ func (d *DB) NotesInFolder(folderID, query, sortBy, order string) ([]NoteMeta, b
 	}
 	// 第二排序键用 id，方向跟主键一致，翻页/截断时顺序稳定
 	// （同一条时间戳的笔记不会因为查询计划变化而跳来跳去）。
-	sb.WriteString(` order by ` + col + ` ` + dir + `, n.id ` + dir + ` limit ?`)
+	sb.WriteString(` order by `)
+	if sortBy == "created" {
+		// 极少数笔记的 created_at 是 0（云端没给创建时间，导入库也可能缺）。
+		// 升序时它会顶到最前面，看着像「1970 年的笔记」压着全部真实笔记，
+		// 先按「有没有创建时间」分一层，缺时间的沉底。
+		sb.WriteString(`(n.created_at <= 0) asc, `)
+	}
+	sb.WriteString(col + ` ` + dir + `, n.id ` + dir + ` limit ?`)
 	args = append(args, NoteListLimit+1)
 
 	rows, err := d.sql.Query(sb.String(), args...)

@@ -177,6 +177,15 @@ func (e *Engine) progress(phase string, done, total int, note, msg string) {
 	})
 }
 
+// progressImages 是补图阶段的进度事件，额外带当前「图片缓存」总数。
+// 前端左下角那个数字不用等整轮同步结束才动，边补边涨。
+func (e *Engine) progressImages(done, total, images int, msg string) {
+	e.emit("sync:progress", map[string]any{
+		"phase": "images", "done": done, "total": total, "note": "",
+		"message": msg, "images": images,
+	})
+}
+
 // log 把过程写进前端可展开的同步日志。
 func (e *Engine) log(level, msg string) {
 	e.emit("sync:log", map[string]any{"level": level, "message": msg, "at": time.Now().UnixMilli()})
@@ -1009,7 +1018,9 @@ func (e *Engine) syncImages(ctx context.Context, noteID string, refs []string, i
 			defer wg.Done()
 			defer func() { <-sem }()
 			// 随机延迟 60~260ms，避免一串图片请求整整齐齐打过去
-			time.Sleep(time.Duration(60+randIntn(200)) * time.Millisecond)
+			if !sleepCtx(ctx, time.Duration(60+randIntn(200))*time.Millisecond) {
+				return
+			}
 			img, err := e.downloadImage(ctx, noteID, ref)
 			mu.Lock()
 			defer mu.Unlock()
@@ -1088,8 +1099,11 @@ func (e *Engine) downloadImage(ctx context.Context, noteID, ref string) (Image, 
 		return Image{}, fmt.Errorf("图片引用为空")
 	}
 	rawURL := e.imageURL(ref)
-	// 请求间隔：按「发起时刻」排队，而不是每张图固定干等
-	e.waitSlot()
+	// 请求间隔：按「发起时刻」排队，而不是每张图固定干等。
+	// 点「停止同步」时这个等待要能被立刻打断，否则还要干等几秒才退出。
+	if !e.waitSlot(ctx) {
+		return Image{}, ctx.Err()
+	}
 
 	var lastErr error
 	renewed := false
@@ -1115,7 +1129,9 @@ func (e *Engine) downloadImage(ctx context.Context, noteID, ref string) (Image, 
 				continue
 			}
 		}
-		time.Sleep(400 * time.Millisecond)
+		if !sleepCtx(ctx, 400*time.Millisecond) {
+			return Image{}, ctx.Err()
+		}
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("未知失败")
@@ -1326,7 +1342,9 @@ func (e *Engine) runBackfill(ctx context.Context, jobs []imageJob, idx *ImageInd
 		idx = NewImageIndex(e.ImagesDir)
 	}
 	notes, imgs := 0, 0
-	e.progress("images", 0, len(jobs), "", fmt.Sprintf("补全 %d 条笔记的图片…", len(jobs)))
+	// 左下角「图片缓存」跟着补图实时走：入口取一次当前总数，每补到新图就累加。
+	imgTotal := e.DB.Stats().Images
+	e.progressImages(0, len(jobs), imgTotal, fmt.Sprintf("补全 %d 条笔记的图片…", len(jobs)))
 	for i, job := range jobs {
 		if ctx.Err() != nil {
 			break
@@ -1343,6 +1361,9 @@ func (e *Engine) runBackfill(ctx context.Context, jobs []imageJob, idx *ImageInd
 			}
 		}
 		imgs += added
+		if added > 0 {
+			imgTotal += added
+		}
 		if complete {
 			// 齐了（含云端已失效的 gone）才敢翻正完成位
 			if err := e.DB.SetImagesComplete(job.ID, true); err != nil {
@@ -1350,7 +1371,7 @@ func (e *Engine) runBackfill(ctx context.Context, jobs []imageJob, idx *ImageInd
 			}
 			notes++
 		}
-		e.progress("images", i+1, len(jobs), "", "")
+		e.progressImages(i+1, len(jobs), imgTotal, "")
 	}
 	return notes, imgs
 }
@@ -1453,10 +1474,12 @@ func looseJSON(v any) any {
 	return v
 }
 
-func (e *Engine) waitSlot() {
+// waitSlot 按 ThrottleMs 给请求排队。返回 false 表示等待期间被取消，
+// 调用方应当立刻放弃这次请求。
+func (e *Engine) waitSlot(ctx context.Context) bool {
 	gap := e.ThrottleMs
 	if gap <= 0 {
-		return
+		return ctx.Err() == nil
 	}
 	e.mu.Lock()
 	now := time.Now()
@@ -1464,11 +1487,26 @@ func (e *Engine) waitSlot() {
 	if target.After(now) {
 		e.lastSlot = target
 		e.mu.Unlock()
-		time.Sleep(target.Sub(now))
-		return
+		return sleepCtx(ctx, target.Sub(now))
 	}
 	e.lastSlot = now
 	e.mu.Unlock()
+	return ctx.Err() == nil
+}
+
+// sleepCtx 睡一段时间，ctx 取消时立刻醒。返回值表示「睡完了还是被打断了」。
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 func extFromContentType(ct string) string {

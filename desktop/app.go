@@ -19,7 +19,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const appVersion = "1.13.6"
+const appVersion = "1.13.7"
 
 // App 是绑定给前端的主对象。所有导出方法都会变成 window.go.main.App.*。
 type App struct {
@@ -509,7 +509,17 @@ func (a *App) GetNote(id string) (NoteView, error) {
 	// 图片映射两条路都走：数据库里记的精确文件名优先，
 	// 对不上（扩展名被换过、文件被挪过、老版本没写名字）就按 <urlSafeFileID>.*
 	// 在磁盘上找一次，找到了顺手把库里的记录修正，免得下次又找不到。
-	idx := minote.NewImageIndex(a.layout.ImagesDir())
+	//
+	// 索引按需创建：NewImageIndex 要 ReadDir 整个 images 目录，库里几千张图时
+	// 每次点笔记都扫一遍纯属浪费。99% 的笔记映射是齐的，走不到这里。
+	var idx *minote.ImageIndex
+	ensureIdx := func() *minote.ImageIndex {
+		if idx == nil {
+			idx = minote.NewImageIndex(a.layout.ImagesDir())
+		}
+		return idx
+	}
+	imgDir := a.layout.ImagesDir()
 	ref := map[string]string{}
 	for i := range imgs {
 		im := imgs[i]
@@ -517,15 +527,17 @@ func (a *App) GetNote(id string) (NoteView, error) {
 			continue
 		}
 		name := im.Name
-		if name == "" || !idx.Has(name) {
-			if fixed, ok := idx.Resolve(im.FileID); ok {
+		fileOK := name != "" && fileSize(filepath.Join(imgDir, name)) > 0
+		if !fileOK {
+			if fixed, ok := ensureIdx().Resolve(im.FileID); ok {
 				name = fixed
 				im.Name = fixed
 				imgs[i] = im
 				_ = a.db.UpsertImage(im)
+				fileOK = true
 			}
 		}
-		if name != "" && idx.Has(name) {
+		if fileOK {
 			ref[im.FileID] = name
 		}
 	}
