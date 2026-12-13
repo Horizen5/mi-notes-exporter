@@ -35,6 +35,15 @@ body{
 }
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;background:none;border:none;padding:0}
+/* 原生桌面手感：整个窗口默认不可划选、不显示文本光标。
+   只有阅读器正文与输入框恢复选择，滑动浏览文件夹/列表时不会出现网页式蓝色反白。 */
+body,.top,.pane.side,.pane.list,.sheet,.overlay,.toasts,.card,.fitem,.ctl,.account,.readHead{
+  -webkit-user-select:none;user-select:none;
+}
+body{cursor:default}
+.doc,.doc *{-webkit-user-select:text;user-select:text}
+input,textarea,.search input{-webkit-user-select:text;user-select:text;cursor:text}
+img,a{-webkit-user-drag:none;user-drag:none}
 ::selection{background:var(--accent-soft);color:var(--ink)}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:8px;border:3px solid transparent;background-clip:padding-box}
@@ -51,6 +60,14 @@ button{cursor:pointer;background:none;border:none;padding:0}
 .brand .logo{width:24px;height:24px;border-radius:7px;background:linear-gradient(145deg,#ff8a3d,#f25c05);
   display:grid;place-items:center;box-shadow:0 2px 6px rgba(242,92,5,.28)}
 .brand .logo svg{width:14px;height:14px;color:#fff}
+/* 有本地图标时不再露橙色底，图标加载失败会摘掉 has-img 退回原橙色 SVG */
+.brand .logo.has-img{background:none;box-shadow:none}
+.brand .logo img{width:100%;height:100%;display:block;object-fit:contain;border-radius:7px}
+.sheetHead .logo{width:22px;height:22px;flex:0 0 22px;border-radius:7px;background:linear-gradient(145deg,#ff8a3d,#f25c05);
+  display:grid;place-items:center;box-shadow:0 2px 6px rgba(242,92,5,.28)}
+.sheetHead .logo svg{width:13px;height:13px;color:#fff}
+.sheetHead .logo.has-img{background:none;box-shadow:none}
+.sheetHead .logo img{width:100%;height:100%;display:block;object-fit:contain;border-radius:7px}
 .brand .ver{font-size:11px;font-weight:500;color:var(--mut);border:1px solid var(--line);
   border-radius:6px;padding:1px 5px;margin-left:2px}
 .spacer{flex:1}
@@ -133,7 +150,19 @@ html[data-theme="dark"] .account.online{border-color:rgba(46,204,113,.42);backgr
 .search input{flex:1;border:none;outline:none;background:none;font-size:13px;min-width:0}
 .search input::placeholder{color:var(--mut-2)}
 .search .kbd{font-size:10.5px;color:var(--mut-2);border:1px solid var(--line-2);border-radius:5px;padding:1px 5px}
-.listMeta{display:flex;align-items:center;justify-content:space-between;margin-top:10px;color:var(--mut);font-size:11.5px}
+.listMeta{display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--mut);font-size:11.5px}
+.listMeta #listCount{white-space:nowrap;flex:0 0 auto}
+.listMeta #listHint{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+/* 排序切换：两个小按钮拼成一个控件，高度 22px，不占第二栏纵向空间 */
+.sortCtl{display:inline-flex;align-items:center;gap:1px;padding:2px;flex:0 0 auto;
+  border:1px solid var(--line);border-radius:8px;background:var(--panel-2)}
+.sortCtl button{height:18px;min-width:26px;padding:0 5px;border-radius:6px;font-size:11px;line-height:1;
+  color:var(--mut);display:inline-flex;align-items:center;justify-content:center;
+  transition:background .15s,color .15s}
+.sortCtl button:hover{background:var(--panel);color:var(--ink)}
+.sortCtl button:active{transform:translateY(.5px)}
+.sortCtl #sortOrder{min-width:20px;color:var(--ink-2)}
+.sortCtl #sortOrder svg{width:12px;height:12px;display:block}
 .cards{flex:1;overflow:auto;padding:8px 10px 24px}
 .card{
   width:100%;text-align:left;padding:11px 12px;border-radius:var(--r);border:1px solid transparent;
@@ -160,25 +189,31 @@ html[data-theme="dark"] .account.online{border-color:rgba(46,204,113,.42);backgr
 .empty .art svg{width:26px;height:26px}
 
 /* 右栏阅读器 */
+/* 右栏阅读器：标题与正文同一个滚动容器，滚轮一动整篇一起走，
+   标题不再固定占高，垂直视野全留给正文。 */
 .readHead{
-  height:auto;flex:0 0 auto;padding:16px 26px 12px;border-bottom:1px solid var(--line);
-  background:rgba(255,255,255,.72);backdrop-filter:blur(12px);position:sticky;top:0;z-index:5;
+  height:auto;flex:0 0 auto;padding:22px 26px 10px;border-bottom:1px solid var(--line);
+  background:transparent;position:static;z-index:auto;
 }
-html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
+html[data-theme="dark"] .readHead{background:transparent}
 .readTop{display:flex;align-items:flex-start;gap:12px}
-.readTop h1{flex:1;margin:0;font-size:19px;line-height:1.35;font-weight:650;letter-spacing:-.01em;word-break:break-word}
+.readTop h1{flex:1;margin:0;font-size:19px;line-height:1.35;font-weight:650;letter-spacing:-.01em;
+  word-break:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .readTop .acts{display:flex;gap:6px;flex:0 0 auto}
 .readMeta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;color:var(--mut);font-size:11.5px}
 .readMeta .chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:6px;padding:1px 6px;background:var(--panel);white-space:nowrap}
 .readMeta .chip svg{width:12px;height:12px;flex:0 0 12px;opacity:.7}
 .readMeta .chip.priv{color:var(--bad);border-color:rgba(220,38,38,.24);background:rgba(220,38,38,.06)}
-.readBody{flex:1;overflow:auto;padding:22px 26px 90px}
-.doc{max-width:760px;margin:0 auto;font-size:15px;line-height:1.85;color:var(--ink-2);word-break:break-word}
+.readBody{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0;display:flex;flex-direction:column}
+.doc{max-width:760px;margin:0 auto;padding:8px 26px 96px;font-size:15px;line-height:1.85;color:var(--ink-2);word-break:break-word}
 .doc p{margin:4px 0;white-space:pre-wrap}
 .doc p.gap{margin:0;height:.55em}
 .doc strong{color:var(--ink)}
 .doc hr{border:none;border-top:1px solid var(--line);margin:16px 0}
 .doc img.att{max-width:100%;height:auto;border-radius:10px;margin:10px 0;display:block;border:1px solid var(--line)}
+/* 正文内嵌原图：纯图片笔记（标题就是「[图片]」）也要撑满阅读器宽度 */
+.doc img.note-inline-img{max-width:100%;height:auto;border-radius:8px;margin:12px 0;display:block}
+.doc p.img-miss{color:var(--mut);font-size:12.5px;border:1px dashed var(--line);border-radius:8px;padding:8px 10px;margin:10px 0;word-break:break-all}
 .doc .cb{font-size:16px;margin-right:5px;color:var(--mut)}
 .doc .cb.on{color:var(--ok)}
 .doc .miss,.doc .empty{color:var(--warn);font-size:13px}
@@ -196,7 +231,8 @@ html[data-theme="dark"] .readHead{background:rgba(19,22,27,.74)}
 .sheet.sm{width:min(420px,100%)}
 @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}
 .sheetHead{display:flex;align-items:center;gap:10px;padding:16px 18px 12px}
-.sheetHead h2{margin:0;font-size:15.5px;font-weight:650;letter-spacing:-.01em;flex:1}
+.sheetHead h2{margin:0;font-size:15.5px;font-weight:650;letter-spacing:-.01em;flex:1;
+  display:flex;align-items:center;gap:8px;min-width:0}
 .sheetHead .x{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--mut)}
 .sheetHead .x:hover{background:var(--panel-2);color:var(--ink)}
 .sheetBody{padding:4px 18px 18px;overflow:auto}
@@ -364,13 +400,14 @@ html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);backgroun
 <div class="app">
   <header class="top">
     <div class="brand">
-      <span class="logo">
+      <span class="logo has-img">
+        <img src="/appicon.png" alt="" draggable="false" onerror="this.parentNode.classList.remove('has-img');this.remove()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 12h7M9 16h5"/>
         </svg>
       </span>
       <span>MiNotes Offline</span>
-      <span class="ver">v1.13.2</span>
+      <span class="ver">v1.13.6</span>
     </div>
     <div class="spacer"></div>
     <div class="ctls">
@@ -427,25 +464,33 @@ html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);backgroun
           <input id="q" placeholder="搜索标题与正文…" autocomplete="off">
           <span class="kbd">Ctrl K</span>
         </div>
-        <div class="listMeta"><span id="listCount">—</span><span id="listHint">本地优先，断网可读</span></div>
+        <div class="listMeta">
+          <span id="listCount">—</span>
+          <span id="listHint">本地优先，断网可读</span>
+          <div class="sortCtl" id="sortCtl">
+            <button id="sortField" title="切换排序字段">修改</button>
+            <button id="sortOrder" title="切换排序方向"></button>
+          </div>
+        </div>
       </div>
       <div class="cards" id="cards"></div>
     </section>
 
     <section class="pane read">
-      <div class="readHead" id="readHead" hidden>
-        <div class="readTop">
-          <h1 id="readTitle">—</h1>
-          <div class="acts">
-            <button class="ctl sm" id="btnCopy">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5H6a1 1 0 0 0-1 1v9"/></svg>
-              <span>复制 Markdown</span>
-            </button>
-          </div>
-        </div>
-        <div class="readMeta" id="readMeta"></div>
-      </div>
+      <!-- 标题与正文共用一个滚动容器：滚轮移动时整篇一起顺滑上移 -->
       <div class="readBody" id="readBody">
+        <div class="readHead" id="readHead" hidden>
+          <div class="readTop">
+            <h1 id="readTitle">—</h1>
+            <div class="acts">
+              <button class="ctl sm" id="btnCopy">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5H6a1 1 0 0 0-1 1v9"/></svg>
+                <span>复制 Markdown</span>
+              </button>
+            </div>
+          </div>
+          <div class="readMeta" id="readMeta"></div>
+        </div>
         <div class="empty" id="readEmpty">
           <div class="box">
             <div class="art">
@@ -465,7 +510,7 @@ html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);backgroun
 <div class="overlay" id="mdLogin" hidden>
   <div class="sheet sm">
     <div class="sheetHead">
-      <h2>登录小米账号</h2>
+      <h2><span class="logo has-img"><img src="/appicon.png" alt="" draggable="false" onerror="this.parentNode.classList.remove('has-img');this.remove()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13.5A3.5 3.5 0 0 1 8.2 10a4.6 4.6 0 0 1 8.9-1.1A3.6 3.6 0 0 1 19 15.4"/><path d="M8 16.5h8"/></svg></span>登录小米账号</h2>
       <button class="x" data-close="mdLogin"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <div class="sheetBody">
@@ -565,9 +610,6 @@ html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);backgroun
       <button class="x" data-close="mdSettings"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <div class="sheetBody">
-      <div class="field"><label>主题</label>
-        <div class="seg" id="setTheme"><button data-theme="light" class="on">浅色</button><button data-theme="dark">深色</button></div>
-      </div>
       <div class="row2">
         <div class="field"><label>图片并发（1–8）</label><div class="input"><input id="setConcurrency" type="number" min="1" max="8" value="4"></div></div>
         <div class="field"><label>请求间隔（毫秒）</label><div class="input"><input id="setThrottle" type="number" min="0" max="5000" value="120"></div></div>
@@ -594,7 +636,7 @@ html[data-theme="dark"] .banner.err{border-color:rgba(248,113,113,.42);backgroun
         </div>
       </div>
       <div class="result" style="margin-top:4px">
-        <b>MiNotes Offline v1.13.2</b> · MIT License · 非官方开源工具<br>
+        <b>MiNotes Offline v1.13.6</b> · MIT License · 非官方开源工具<br>
         云端只读同步；私密笔记解密全部在本机完成。
       </div>
     </div>
@@ -727,6 +769,8 @@ const state = {
   notes: [],
   folder: "all",
   query: "",
+  truncated: false, // 列表命中数超过后端上限时为 true，界面要提示只展示了一部分
+  listLimit: 0,
   note: null,
   session: { loggedIn: false },
   settings: {},
@@ -821,7 +865,7 @@ function setTheme(t, persist) {
 function avatarHTML(src, name, cls) {
   const letter = esc(String(name || "M").slice(0, 1).toUpperCase());
   if (!src) return letter;
-  return `<img src="${esc(src)}" alt="" onerror="this.remove();this.parentNode.textContent='${letter}'">`;
+  return `<img src="${esc(src)}" alt="" draggable="false" onerror="this.remove();this.parentNode.textContent='${letter}'">`;
 }
 
 function renderAccount() {
@@ -964,22 +1008,49 @@ function renderSyncLog() {
 }
 
 /* ---------- 左栏 ---------- */
-function renderFolders() {
+// 文件夹列表只在「ID / 名称 / 图标」集合变化时重建 DOM。
+// 以前每收到一条同步事件就 wrap.innerHTML 重建一次：鼠标按下到抬起之间
+// 节点被换掉，click 就落空了，表现就是同步时左栏点不动。
+let folderSig = "";
+
+function folderList() {
+  return state.folders.length ? state.folders : ((state.boot && state.boot.folders) || []);
+}
+
+function renderFolders(force) {
   const wrap = $("#folders");
-  const list = state.folders.length ? state.folders : (state.boot ? state.boot.folders : []);
+  if (!wrap) return;
+  const list = folderList();
+  const sig = list.map((f) => [f.id, f.name, f.icon || "", f.kind || ""].join("\u0001")).join("\u0002");
+  if (!force && sig === folderSig && wrap.childElementCount) {
+    syncFolderView();
+    return;
+  }
+  folderSig = sig;
   wrap.innerHTML = list.map((f) => `
     <button class="fitem ${state.folder === f.id ? "on" : ""}" data-id="${esc(f.id)}">
       ${ico(f.icon || (f.kind === "private" ? "lock" : "folder"))}
       <span class="nm">${esc(f.name)}</span>
       <span class="n">${f.count ?? 0}</span>
     </button>`).join("") + (list.length ? '<div class="fsep"></div>' : "");
-  $$(".fitem", wrap).forEach((el) => el.onclick = () => selectFolder(el.dataset.id));
+}
+
+// 同步中的局部更新：只改选中态和条数，不碰节点结构，点击不会被吞。
+function syncFolderView() {
+  const wrap = $("#folders");
+  if (!wrap) return;
+  const counts = new Map(folderList().map((f) => [f.id, f.count ?? 0]));
+  $$(".fitem", wrap).forEach((el) => {
+    el.classList.toggle("on", el.dataset.id === state.folder);
+    const n = el.querySelector(".n");
+    if (n && counts.has(el.dataset.id)) n.textContent = String(counts.get(el.dataset.id));
+  });
 }
 
 async function selectFolder(id) {
   state.folder = id;
   state.note = null;
-  renderFolders();
+  syncFolderView();
   await loadNotes();
   $("#readHead").hidden = true;
   $("#doc").hidden = true;
@@ -987,48 +1058,85 @@ async function selectFolder(id) {
 }
 
 /* ---------- 中栏 ---------- */
-function renderCards() {
+// 卡片列表同样按「内容签名」决定要不要重建。同步时列表本来就会变，
+// 但重建只在签名真的变了时发生；点击用事件委托，重建也不会吞掉。
+let cardsSig = "";
+
+function renderCards(force) {
   const wrap = $("#cards");
   const list = state.notes;
-  const total = state.boot ? state.boot.stats.notes : list.length;
-  $("#listCount").textContent = state.query
-    ? `命中 ${list.length} 条`
-    : `${list.length} 条笔记`;
-  $("#listHint").textContent = state.query ? "标题 + 正文" : "本地优先，断网可读";
+  const byCreated = (state.settings || {}).sortBy === "created";
+  $("#listCount").textContent = state.truncated
+    ? `仅展示前 ${list.length} 条`
+    : state.query ? `命中 ${list.length} 条` : `${list.length} 条笔记`;
+  $("#listHint").textContent = state.truncated
+    ? "结果过多，用搜索缩小范围"
+    : state.query ? "标题 + 正文" : "本地优先，断网可读";
   if (!list.length) {
     wrap.innerHTML = `<div class="empty"><div class="box">
       <div class="art">${ico("list")}</div>
       <h3>${state.query ? "没有匹配的笔记" : "这里还没有笔记"}</h3>
       <p>${state.query ? "换个关键词，或清空搜索框看全部。" : "点右上角「同步」从云端拉取，或在左栏导入本地 note.db。"}</p>
     </div></div>`;
+    cardsSig = "";
     return;
   }
+  const sig = list.map((n) => [n.id, n.title, n.snippet, n.modifiedAt, n.createdAt,
+    n.imageCount, n.private ? 1 : 0, n.decrypted ? 1 : 0].join("\u0001")).join("\u0002");
+  if (!force && sig === cardsSig && wrap.childElementCount) {
+    syncCardView();
+    return;
+  }
+  cardsSig = sig;
   wrap.innerHTML = list.map((n) => {
     const title = (n.title && n.title !== "无标题") ? n.title : (n.snippet || "无标题");
     const snippet = n.snippet && n.snippet !== title ? n.snippet : "";
+    // 时间标签跟着排序字段走：按创建时间排，就别在卡片上写修改时间，
+    // 否则用户看着「最新在前」却对不上卡片上的日期。
+    const stamp = byCreated ? `创建 ${fmtTime(n.createdAt)}` : fmtTime(n.modifiedAt);
     return `<button class="card ${state.note && state.note.note.id === n.id ? "on" : ""}" data-id="${esc(n.id)}">
       <div class="ttl">${esc(title)}${n.private ? '<span class="badge lock">私密</span>' : ""}</div>
       ${snippet ? `<div class="snip">${esc(snippet)}</div>` : ""}
       <div class="mt">
-        <span class="tag">${ico("clock")}${esc(fmtTime(n.modifiedAt))}</span>
+        <span class="tag">${ico("clock")}${esc(stamp)}</span>
         ${n.imageCount ? `<span class="tag">${ico("img")}${n.imageCount}</span>` : ""}
         ${n.private && n.decrypted ? '<span class="badge">私密已解密</span>' : ""}
         ${n.private && !n.decrypted ? '<span class="badge lock">未解密</span>' : ""}
       </div>
     </button>`;
   }).join("");
-  $$(".card", wrap).forEach((el) => el.onclick = () => openNote(el.dataset.id));
 }
+
+function syncCardView() {
+  const wrap = $("#cards");
+  if (!wrap) return;
+  const cur = state.note && state.note.note ? state.note.note.id : "";
+  $$(".card", wrap).forEach((el) => el.classList.toggle("on", el.dataset.id === cur));
+}
+
+// notesSeq 给列表请求编号：切文件夹时前一个请求可能后返回，
+// 不加这层的话旧结果会把新文件夹的列表覆盖掉，看着像「切了没反应」。
+let notesSeq = 0;
 
 async function loadNotes() {
   const api = App();
   if (!api) return;
+  const seq = ++notesSeq;
   try {
     const q = state.query.trim();
-    state.notes = await api.ListNotes(state.folder === "all" ? "all" : state.folder, q);
+    const s = state.settings || {};
+    const res = await api.ListNotes(
+      state.folder === "all" ? "all" : state.folder,
+      q, s.sortBy || "modified", s.sortOrder || "desc"
+    );
+    if (seq !== notesSeq) return; // 已经有更新的请求发出，这次结果作废
+    // 兼容两种返回：新后端给 {rows,truncated,limit}，旧数据/演示模式给数组
+    state.notes = Array.isArray(res) ? res : ((res && res.rows) || []);
+    state.truncated = !Array.isArray(res) && !!(res && res.truncated);
+    state.listLimit = (res && res.limit) || 0;
     renderCards();
   } catch (e) {
-    toast("读取笔记失败：" + human(e), "err");
+    if (seq === notesSeq) toast("读取笔记失败：" + human(e), "err");
   }
 }
 
@@ -1041,13 +1149,11 @@ function scheduleFlush() {
   syncFlushTimer = setTimeout(() => { syncFlushTimer = 0; flushRealtime(); }, 280);
 }
 
+// 同步期间的流式刷新只重拉当前列表，不再每次全量 Bootstrap。
+// Bootstrap 要读统计、文件夹、会话、磁盘大小，280ms 一次会把 Wails IPC 堵住，
+// 左栏点击和搜索都会被拖慢。统计数字已经由 sync:note_synced 事件带着走。
 async function flushRealtime() {
-  const api = App();
-  if (!api) return;
-  try {
-    applyBootstrap(await api.Bootstrap());
-    await loadNotes();
-  } catch (e) { /* 流式刷新失败不影响同步本身 */ }
+  await loadNotes();
 }
 
 function onNoteSynced(d) {
@@ -1071,7 +1177,15 @@ function onNoteSynced(d) {
   $("#statNotes").textContent = (d.notes || 0).toLocaleString();
   $("#statImages").textContent = (d.images || 0).toLocaleString();
   $("#statSync").textContent = `同步 ${d.done}/${d.total}`;
-  renderFolders();
+  // 只改数字与选中态。绝不在同步过程中重建 #folders：
+  // 重建会换掉 button 节点，用户正在点的那个 item 从 DOM 里消失，click 直接丢。
+  const known = new Set(folderList().map((f) => f.id));
+  if (Array.isArray(d.folders) && d.folders.some((f) => !known.has(f.id))) {
+    // 出现了新文件夹（云端新建）：让下一次 renderFolders 重建一次，
+    // 但不在事件回调里立即做，避免连续重建。
+    folderSig = "";
+  }
+  syncFolderView();
   scheduleFlush();
 }
 
@@ -1161,7 +1275,7 @@ async function openNote(id) {
     if (n.source && n.source !== "cloud") chips.push(`<span class="chip">本地导入</span>`);
     $("#readMeta").innerHTML = chips.join("");
     $("#doc").innerHTML = v.html || '<p class="empty">（正文为空）</p>';
-    $("#doc").scrollTop = 0;
+    // 标题和正文在同一个滚动容器里，复位只需要动 readBody
     $("#readBody").scrollTop = 0;
     renderCards();
   } catch (e) {
@@ -1241,6 +1355,12 @@ async function startQR(force) {
   try {
     const info = await api.LoginQRStart();
     if (mySeq !== qrSeq) return;
+    if (info.silent) {
+      // 服务端判定通行证仍然有效，已经直接换票登录，不用出二维码
+      box.innerHTML = `<div class="ph">本机凭据仍然有效<br>正在直接登录…</div>`;
+      setLoginMsg(info.hint || "已直接登录", "ok");
+      return;
+    }
     if (info.imageOk && info.image) {
       box.innerHTML = `<img alt="登录二维码" src="${info.image}">`;
       setLoginMsg("用小米手机扫码，并在手机上确认登录", "");
@@ -1251,7 +1371,7 @@ async function startQR(force) {
   } catch (e) {
     if (mySeq !== qrSeq) return;
     box.innerHTML = `<div class="ph">生成失败<br>可尝试网页登录</div>`;
-    setLoginMsg(String(e), "err");
+    setLoginMsg(human(e), "err");
   } finally {
     box.classList.remove("busy");
     state.busy.qr = false;
@@ -1399,21 +1519,22 @@ async function openSettings() {
   $("#setImgFolder").value = s.imageFolder || "images";
   $("#setTitle").value = s.titleStyle || "placeholder";
   $("#setDataDir").value = (state.boot && state.boot.dataDir) || "";
-  $$("#setTheme button").forEach((b) => b.classList.toggle("on", b.dataset.theme === state.theme));
   openModal("mdSettings");
 }
 
 async function saveSettings(patch) {
   const api = App();
-  if (!api) return;
+  if (!api) return false;
   const cur = state.settings || {};
   const next = Object.assign({}, cur, patch);
   try {
     const saved = await api.SaveSettings(next);
     state.settings = saved;
     if (patch.theme) setTheme(patch.theme, false);
+    return true;
   } catch (e) {
     toast("设置保存失败：" + human(e), "err");
+    return false;
   }
 }
 
@@ -1425,7 +1546,6 @@ async function saveSettingsForm() {
     throttleMs: Number($("#setThrottle").value) || 0,
     imageFolder: $("#setImgFolder").value.trim() || "images",
     titleStyle: $("#setTitle").value,
-    theme: state.theme,
   };
   await saveSettings(patch);
   toast("设置已保存", "ok");
@@ -1524,6 +1644,7 @@ function applyBootstrap(boot) {
   if (state.settings.syncRange) state.syncScope = state.settings.syncRange;
   state.syncFolder = state.settings.syncFolder || state.syncFolder || "";
   renderFolders();
+  renderSortCtl();
   renderAccount();
   renderStats();
 }
@@ -1545,8 +1666,90 @@ function renderStats() {
   $("#statSync").textContent = s.lastSync ? fmtTime(s.lastSync * 1000) : "尚未同步";
 }
 
+/* ---------- 原生桌面手感 ----------
+   1. 任何元素都不许拖（图片、链接、卡片都一样），否则一拖就露浏览器底色。
+   2. 右键菜单默认屏蔽；只有阅读器里有选中文字、或焦点在输入框时才放行原生菜单，
+      这样「复制」还能用，但不会再弹出网页版的「另存为 / 检查」那一套。 */
+function bindNativeFeel() {
+  document.addEventListener("dragstart", (e) => {
+    if (e.target.closest("input,textarea")) return;
+    e.preventDefault();
+  }, true);
+  document.addEventListener("contextmenu", (e) => {
+    const t = e.target;
+    if (t.closest("input,textarea")) return;
+    const sel = String(window.getSelection ? window.getSelection() : "");
+    if (t.closest(".doc") && sel.trim()) return;
+    e.preventDefault();
+  });
+}
+
+/* ---------- 排序切换 ---------- */
+// 方向用图标而不是 ↓ / ↑ 字符：11px 下箭头字符太细，和数字 1 分不清。
+const SORT_ARROW = {
+  desc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
+  asc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+};
+
+function renderSortCtl() {
+  const s = state.settings || {};
+  const by = s.sortBy === "created" ? "created" : "modified";
+  const order = s.sortOrder === "asc" ? "asc" : "desc";
+  const f = $("#sortField"), o = $("#sortOrder");
+  if (!f || !o) return;
+  f.textContent = by === "created" ? "创建" : "修改";
+  f.title = by === "created" ? "当前按创建时间，点击切回修改时间" : "当前按修改时间，点击切到创建时间";
+  o.innerHTML = SORT_ARROW[order];
+  o.title = order === "asc" ? "当前升序，点击切为降序" : "当前降序，点击切为升序";
+}
+
+async function toggleSort(kind) {
+  const s = state.settings || {};
+  let by = s.sortBy === "created" ? "created" : "modified";
+  let order = s.sortOrder === "asc" ? "asc" : "desc";
+  if (kind === "field") {
+    by = by === "modified" ? "created" : "modified";
+  } else {
+    order = order === "desc" ? "asc" : "desc";
+  }
+  // 先动界面再落盘：排序这种轻操作不该等 IPC 回来才响应
+  const prevBy = s.sortBy, prevOrder = s.sortOrder;
+  state.settings.sortBy = by;
+  state.settings.sortOrder = order;
+  renderSortCtl();
+  const ok = await saveSettings({ sortBy: by, sortOrder: order });
+  if (!ok) {
+    // 落盘失败就把界面拨回去，不能让显示和实际偏好不一致
+    state.settings.sortBy = prevBy;
+    state.settings.sortOrder = prevOrder;
+    renderSortCtl();
+    return;
+  }
+  await loadNotes();
+}
+
 /* ---------- 事件 ---------- */
 function bindEvents() {
+  bindNativeFeel();
+  // 左栏与中栏都用事件委托：容器只绑一次，节点怎么重建都不影响点击。
+  const folderBox = $("#folders");
+  if (folderBox) {
+    folderBox.onclick = (e) => {
+      const el = e.target.closest(".fitem");
+      if (el && folderBox.contains(el)) selectFolder(el.dataset.id);
+    };
+  }
+  const cardBox = $("#cards");
+  if (cardBox) {
+    cardBox.onclick = (e) => {
+      const el = e.target.closest(".card");
+      if (el && cardBox.contains(el)) openNote(el.dataset.id);
+    };
+  }
+  const sortField = $("#sortField");
+  if (sortField) sortField.onclick = () => toggleSort("field");
+  const sortOrder = $("#sortOrder");
+  if (sortOrder) sortOrder.onclick = () => toggleSort("order");
   $("#btnTheme").onclick = () => setTheme(state.theme === "dark" ? "light" : "dark", true);
   $("#btnSync").onclick = syncToggle;
   $("#syncScope").onchange = (e) => {
@@ -1592,10 +1795,7 @@ function bindEvents() {
   $("#btnScanADB").onclick = scanADB;
   $("#btnPullADB").onclick = pullADB;
 
-  $$("#setTheme button").forEach((b) => b.onclick = () => {
-    setTheme(b.dataset.theme, false);
-    $$("#setTheme button").forEach((x) => x.classList.toggle("on", x === b));
-  });
+  // 主题只保留顶栏右上角那一个切换入口，设置弹窗不再重复放一组分段按钮
   $("#btnSaveSettings").onclick = saveSettingsForm;
   $("#btnOpenData").onclick = () => App() && App().RevealDir("");
   $("#btnMigrate").onclick = migrateDir;
@@ -1714,6 +1914,11 @@ function bindBackendEvents() {
   });
   rt.EventsOn("sync:progress", (d) => {
     if (d.phase === "index") $("#statSync").textContent = "读取清单…";
+    if (d.phase === "images" && d.total) {
+      $("#statSync").textContent = `补下载图片 ${d.done}/${d.total}`;
+      const p = $("#accProg");
+      if (p) p.textContent = d.message || `正在补下载缺失图片 ${d.done}/${d.total}`;
+    }
     if (d.phase === "notes" && d.total) {
       $("#statSync").textContent = `同步 ${d.done}/${d.total}`;
       const p = $("#accProg");
@@ -1768,6 +1973,7 @@ async function boot() {
     if (sel) sel.value = state.syncScope;
     setTheme(b.settings && b.settings.theme === "dark" ? "dark" : "light", false);
     renderFolders();
+    renderSortCtl();
     renderAccount();
     renderStats();
     await loadNotes();

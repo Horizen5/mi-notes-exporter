@@ -24,6 +24,9 @@ type Settings struct {
 	// 同步拉取范围：latest10 / latest30 / folder / all。默认只拉最新 10 条，防测试期风控。
 	SyncRange  string `json:"syncRange"`
 	SyncFolder string `json:"syncFolder"`
+	// 第二栏排序：modified / created，方向 desc / asc。默认修改时间倒序。
+	SortBy    string `json:"sortBy"`
+	SortOrder string `json:"sortOrder"`
 }
 
 // Defaults 返回出厂设置。
@@ -37,6 +40,8 @@ func Defaults() Settings {
 		TitleStyle:     "placeholder",
 		LastExportMode: "merge",
 		SyncRange:      "latest10",
+		SortBy:         "modified",
+		SortOrder:      "desc",
 	}
 }
 
@@ -73,6 +78,16 @@ func (s *Settings) Normalize() {
 	case "latest10", "latest30", "folder", "all":
 	default:
 		s.SyncRange = "latest10"
+	}
+	switch s.SortBy {
+	case "modified", "created":
+	default:
+		s.SortBy = "modified"
+	}
+	switch s.SortOrder {
+	case "desc", "asc":
+	default:
+		s.SortOrder = "desc"
 	}
 }
 

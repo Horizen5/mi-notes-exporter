@@ -103,3 +103,31 @@ func TestSettingsNormalize(t *testing.T) {
 		t.Fatalf("归一化不对: %+v", s)
 	}
 }
+
+// 排序偏好：旧配置文件没有这两个字段时要补默认值，非法值要回落。
+func TestSettingsSortDefaults(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "app_settings.json")
+	if err := os.WriteFile(p, []byte(`{"concurrency":4}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := LoadSettings(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.SortBy != "modified" || s.SortOrder != "desc" {
+		t.Fatalf("默认排序不对：%q / %q", s.SortBy, s.SortOrder)
+	}
+
+	s.SortBy, s.SortOrder = "created", "asc"
+	s.Normalize()
+	if s.SortBy != "created" || s.SortOrder != "asc" {
+		t.Fatalf("合法排序被改掉了：%q / %q", s.SortBy, s.SortOrder)
+	}
+
+	s.SortBy, s.SortOrder = "drop table", "sideways"
+	s.Normalize()
+	if s.SortBy != "modified" || s.SortOrder != "desc" {
+		t.Fatalf("非法排序没回落：%q / %q", s.SortBy, s.SortOrder)
+	}
+}

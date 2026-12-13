@@ -32,10 +32,15 @@
       "复盘时把三件事分开看：哪些是必须做的，哪些是顺手做的，哪些只是看起来忙。第二类最容易被当成成绩。",
       "下季度的三条约束：需求进入前先写验收标准；每周只允许一个「插入」；发布前一天不再合并新代码。",
     ];
+    const inline = qs.get("img") === "1"
+      ? '<p class="gap">&nbsp;</p><img class="att note-inline-img" src="appicon.png" alt="">' +
+        '<p>图片下面还有正文，段落没有被挤掉，说明图文混排是通的。</p>'
+      : "";
     return "<p>" + paragraphs.join("</p><p>") + "</p>" +
       '<p style="margin-left:18px">· 把「完成」定义成用户可以验证的状态</p>' +
       '<p style="margin-left:18px">· 延期要提前说，不要等到当天</p>' +
-      '<p class="gap">&nbsp;</p><hr><p><strong>附：</strong>周五下午留一小时清空收件箱，比加班两小时有效。</p>';
+      '<p class="gap">&nbsp;</p><hr><p><strong>附：</strong>周五下午留一小时清空收件箱，比加班两小时有效。</p>' +
+      inline;
   };
 
   // 会话三态：?expired=1 过期、?avatar=1 有真实头像、?nick=0 没有昵称、?guest=1 未登录
@@ -57,11 +62,15 @@
   let liveOverride = null;
   const liveSession = () => liveOverride || mockSession();
 
+  // 截图时可指定初始排序：?sort=created&order=asc
+  const mockSortBy = qs.get("sort") === "created" ? "created" : "modified";
+  const mockSortOrder = qs.get("order") === "asc" ? "asc" : "desc";
+
   const bootstrap = () => ({
-    version: "1.13.2",
+    version: "1.13.6",
     stats: { notes: 128, private: 6, folders: 4, images: 87, lastSync: Math.floor((now - 7200e3) / 1000), dbBytes: 2457600, localOnly: 6 },
     session: liveSession(),
-    settings: { exportDir: "D:\\Obsidian\\inbox", concurrency: 4, throttleMs: 120, imageFolder: "images", theme: "light", titleStyle: "placeholder", customDataDir: "", lastExportMode: "merge", lastExportAt: 0, syncRange: "latest10", syncFolder: "" },
+    settings: { exportDir: "D:\\Obsidian\\inbox", concurrency: 4, throttleMs: 120, imageFolder: "images", theme: "light", titleStyle: "placeholder", customDataDir: "", lastExportMode: "merge", lastExportAt: 0, syncRange: "latest10", syncFolder: "", sortBy: mockSortBy, sortOrder: mockSortOrder },
     folders: folders,
     dataDir: "C:\\Users\\Administrator\\AppData\\Local\\MiNotesOffline",
     dbPath: "C:\\Users\\Administrator\\AppData\\Local\\MiNotesOffline\\data\\notes.db",
@@ -70,9 +79,13 @@
 
   const api = {
     Bootstrap: async () => bootstrap(),
-    ListNotes: async (folder, q) => {
+    ListNotes: async (folder, q, sortBy, order) => {
       let list = folder === "all" ? notes.slice() : notes.filter((n) => n.folderId === folder);
-      if (q) list = notes.filter((n) => (n.title + n.snippet).includes(q));
+      if (q) list = list.filter((n) => (n.title + n.snippet).includes(q));
+      // 演示模式也要真的按排序参数走，否则点了控件看不出变化
+      const key = sortBy === "created" ? "createdAt" : "modifiedAt";
+      const dir = order === "asc" ? 1 : -1;
+      list.sort((a, b) => ((a[key] || 0) - (b[key] || 0)) * dir);
       return list;
     },
     GetNote: async (id) => {
